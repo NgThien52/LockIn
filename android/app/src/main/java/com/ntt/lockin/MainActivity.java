@@ -4,6 +4,7 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.view.View;
 import android.view.Window;
+import android.webkit.WebSettings;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -15,6 +16,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        lockWebViewTextZoom();
 
         int darkBg = Color.parseColor("#262a33");
         Window window = getWindow();
@@ -36,6 +39,19 @@ public class MainActivity extends BridgeActivity {
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
                 return WindowInsetsCompat.CONSUMED;
             });
+        }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        lockWebViewTextZoom();
+    }
+
+    private void lockWebViewTextZoom() {
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            WebSettings settings = this.bridge.getWebView().getSettings();
+            settings.setTextZoom(100);
         }
     }
 }
