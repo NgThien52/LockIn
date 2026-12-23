@@ -1,0 +1,8 @@
+{
+  "appId": "com.ntt.lockin",
+  "appName": "Lock In",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#262a33"
+  }
+}
