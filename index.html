@@ -30,13 +30,19 @@
 
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
+    html {
+      overflow-x: hidden;
+      max-width: 100%;
+    }
+
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
       background-color: var(--bg);
       color: var(--text);
       line-height: 1.45;
-      padding-bottom: 88px;
+      padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
       overflow-x: hidden;
+      max-width: 100%;
     }
 
     .ico {
@@ -52,7 +58,7 @@
 
     header {
       display: flex; justify-content: space-between; align-items: center;
-      padding: 12px 16px;
+      padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 12px;
       background: rgba(38, 42, 51, 0.94);
       backdrop-filter: blur(12px);
       position: sticky; top: 0; z-index: 50;
@@ -370,7 +376,7 @@
       backdrop-filter: blur(12px);
       border-top: 1px solid var(--border);
       display: grid; grid-template-columns: repeat(4, 1fr);
-      padding: 6px 0 8px; z-index: 60;
+      padding: 6px 0 calc(8px + env(safe-area-inset-bottom, 0px)); z-index: 60;
     }
     .nav-btn {
       background: transparent; border: none; color: var(--muted);
@@ -1995,10 +2001,57 @@
         .catch(() => {});
     }
 
-    // Xử lý nút Back trên Android (Capacitor): đóng modal/overlay trước khi thoát app
+    // Tự động cập nhật OTA (Live Update) cho Android APK qua @capgo/capacitor-updater
+    const OTA_VERSION_URL = 'https://github.com/NgThien52/LockIn/releases/latest/download/version.json';
+    const OTA_BUNDLE_URL = 'https://github.com/NgThien52/LockIn/releases/latest/download/web-bundle.zip';
+    const OTA_LOCAL_VERSION_KEY = 'lockin_ota_version';
+    let otaChecking = false;
+
+    async function checkOtaUpdate() {
+      if (otaChecking) return;
+      const updater = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.CapacitorUpdater;
+      if (!updater) return;
+      otaChecking = true;
+      try {
+        const res = await fetch(`${OTA_VERSION_URL}?t=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const remote = await res.json();
+        const remoteVer = remote && remote.version ? String(remote.version) : '';
+        if (!remoteVer) return;
+
+        const localVer = localStorage.getItem(OTA_LOCAL_VERSION_KEY) || '';
+        if (remoteVer === localVer) return;
+
+        const bundleUrl = (remote.url && String(remote.url)) || OTA_BUNDLE_URL;
+        const bundle = await updater.download({ url: bundleUrl, version: remoteVer });
+        if (bundle && bundle.id) {
+          localStorage.setItem(OTA_LOCAL_VERSION_KEY, remoteVer);
+          try {
+            await updater.set({ id: bundle.id });
+          } catch (setErr) {
+            localStorage.setItem(OTA_LOCAL_VERSION_KEY, localVer);
+          }
+        }
+      } catch (e) {
+        // Bỏ qua lỗi mạng khi kiểm tra OTA ngầm
+      } finally {
+        otaChecking = false;
+      }
+    }
+
+    // Xử lý nút Back & OTA trên Android (Capacitor)
     if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) {
+      const capUpdater = window.Capacitor.Plugins && window.Capacitor.Plugins.CapacitorUpdater;
+      if (capUpdater && capUpdater.notifyAppReady) {
+        capUpdater.notifyAppReady().catch(() => {});
+      }
+
       const capApp = window.Capacitor.Plugins && window.Capacitor.Plugins.App;
       if (capApp && capApp.addListener) {
+        capApp.addListener('appStateChange', ({ isActive }) => {
+          if (isActive) checkOtaUpdate();
+        });
+
         capApp.addListener('backButton', () => {
           const openModal = document.querySelector('.modal.open, .modal.active, .modal-overlay.open, .modal-overlay.active, dialog[open], [role="dialog"][aria-hidden="false"]');
           if (openModal) {
@@ -2023,6 +2076,8 @@
           capApp.exitApp();
         });
       }
+
+      checkOtaUpdate();
     }
   })();
 </script>
