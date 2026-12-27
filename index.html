@@ -7,7 +7,7 @@
   <title>Lock In - Phát Triển Bản Thân</title>
   <link rel="icon" type="image/png" href="./logo.png" />
   <link rel="apple-touch-icon" href="./logo.png" />
-  <link rel="stylesheet" href="./style.css?v=1.2.1" />
+  <link rel="stylesheet" href="./style.css?v=1.2.2" />
 </head>
 <body>
 
@@ -373,10 +373,10 @@
       <div class="ota-version-row">
         <div>
           <div style="font-size:0.8rem; font-weight:800; color:var(--text);">
-            Phiên bản ứng dụng: <span id="otaVersionLabel" style="color:var(--fire-bright);">v1.2.1</span>
+            Phiên bản ứng dụng: <span id="otaVersionLabel" style="color:var(--fire-bright);">v1.2.2</span>
           </div>
           <div id="otaStatusLabel" style="font-size:0.72rem; color:var(--muted); margin-top:3px;">
-            Đang dùng bản v1.2.1
+            Đang dùng bản v1.2.2
           </div>
         </div>
         <button type="button" class="filter-chip active" id="checkOtaBtn" style="padding:8px 12px;" onclick="LockInOTA.checkForUpdates(true)">
@@ -391,6 +391,7 @@
 <div id="otaToast" class="ota-toast" role="status" aria-live="polite"></div>
 
 <nav class="nav-bar">
+  <span class="nav-indicator" id="navIndicator" aria-hidden="true"></span>
   <button class="nav-btn active" data-tab="home" onclick="switchTab('home', this)">
     <span class="nav-icon">
       <svg viewBox="0 0 24 24"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
@@ -424,8 +425,8 @@
 </nav>
 
 <script src="./quotes.js"></script>
-<script src="./sync.js?v=1.2.1"></script>
-<script src="./ota-updater.js?v=1.2.1"></script>
-<script src="./app.js?v=1.2.1"></script>
+<script src="./sync.js?v=1.2.2"></script>
+<script src="./ota-updater.js?v=1.2.2"></script>
+<script src="./app.js?v=1.2.2"></script>
 </body>
 </html>

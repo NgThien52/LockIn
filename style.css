@@ -16,6 +16,23 @@
   --red: #ef4444;
   --radius-lg: 20px;
   --radius-md: 14px;
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --dur-tap: 140ms;
+  --dur-pop: 260ms;
+  --dur-tab: 280ms;
+  --dur-card: 320ms;
+  --dur-progress: 500ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
@@ -238,7 +255,8 @@ header {
   width: 30px; height: 30px; border-radius: 10px;
   background: var(--surface-2); border: 1px solid var(--border);
   color: var(--text); display: flex; align-items: center; justify-content: center;
-  cursor: pointer; transition: 0.15s;
+  cursor: pointer;
+  transition: transform var(--dur-tap) var(--ease-spring), background-color 180ms ease;
 }
 .cal-arrow-btn:active { transform: scale(0.92); background: var(--surface-3); }
 .cal-month-title {
@@ -265,7 +283,8 @@ header {
   border-radius: 11px;
   display: flex; flex-direction: column;
   align-items: center; justify-content: center;
-  cursor: pointer; transition: 0.12s;
+  cursor: pointer;
+  transition: transform var(--dur-tap) var(--ease-spring), background-color 180ms ease, border-color 180ms ease;
   position: relative;
 }
 .m-cell:active { transform: scale(0.93); }
@@ -300,9 +319,11 @@ header {
 .filter-chip {
   background: var(--surface-2); border: 1px solid var(--border); color: var(--text-dim);
   padding: 6px 12px; border-radius: 99px; font-size: 0.75rem; font-weight: 700;
-  white-space: nowrap; cursor: pointer; transition: 0.15s;
+  white-space: nowrap; cursor: pointer;
+  transition: transform var(--dur-tap) var(--ease-spring), background-color 180ms ease, box-shadow 180ms ease;
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
 }
+.filter-chip:active { transform: scale(0.96); }
 .filter-chip.active {
   background: var(--fire); color: #1a1d24; border-color: var(--fire);
   box-shadow: 0 2px 10px var(--fire-glow);
@@ -334,12 +355,14 @@ header {
   border-radius: var(--radius-md); padding: 13px 14px 13px 18px;
   margin-bottom: 9px; position: relative;
   display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  transition: opacity var(--dur-pop) var(--ease-spring), border-color 200ms ease, transform var(--dur-tap) var(--ease-spring);
 }
 .goal-item::before {
   content: ""; position: absolute; left: 0; top: 10px; bottom: 10px;
   width: 4px; border-radius: 0 4px 4px 0; background: var(--fire);
+  transition: background-color 220ms ease;
 }
-.goal-item.done { opacity: 0.62; }
+.goal-item.done { opacity: 0.65; }
 .goal-item.done::before { background: var(--green); }
 .goal-item.done .goal-text { text-decoration: line-through; }
 .goal-left { display: flex; align-items: center; gap: 12px; flex: 1; cursor: pointer; }
@@ -347,8 +370,14 @@ header {
   width: 24px; height: 24px; border-radius: 50%;
   border: 2px solid var(--fire); display: flex; align-items: center; justify-content: center;
   color: #1a1d24; flex-shrink: 0;
+  transition: background-color var(--dur-pop) var(--ease-spring), border-color var(--dur-pop) var(--ease-spring), transform var(--dur-pop) var(--ease-bounce);
 }
-.goal-item.done .goal-ring { background: var(--green); border-color: var(--green); color: #1a1d24; }
+.goal-item.done .goal-ring {
+  background: var(--green);
+  border-color: var(--green);
+  color: #1a1d24;
+  animation: checkPop var(--dur-pop) var(--ease-bounce);
+}
 
 /* Milestones & Deadline Badges */
 .ms-card {
@@ -394,7 +423,7 @@ header {
 }
 .ms-fill {
   height: 100%; background: linear-gradient(90deg, var(--fire), var(--green));
-  border-radius: 99px; transition: width 0.25s ease;
+  border-radius: 99px; transition: width var(--dur-progress) var(--ease-spring);
 }
 .ms-steps { display: flex; flex-direction: column; gap: 6px; }
 .ms-step {
@@ -409,8 +438,13 @@ header {
   width: 18px; height: 18px; border-radius: 5px;
   border: 2px solid var(--fire-bright); display: flex; align-items: center; justify-content: center;
   flex-shrink: 0; color: #1a1d24;
+  transition: background-color var(--dur-pop) var(--ease-spring), border-color var(--dur-pop) var(--ease-spring);
 }
-.ms-step.done .ms-box { background: var(--green); border-color: var(--green); }
+.ms-step.done .ms-box {
+  background: var(--green);
+  border-color: var(--green);
+  animation: checkPop var(--dur-pop) var(--ease-bounce);
+}
 
 .btn-primary-cta {
   width: 100%; background: #f1f5f9; color: #1e222a; border: none;
@@ -548,18 +582,40 @@ header {
   display: grid; grid-template-columns: repeat(5, 1fr);
   padding: 6px 0 calc(8px + env(safe-area-inset-bottom, 0px)); z-index: 60;
 }
+.nav-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 20%;
+  height: 3px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  transition: transform var(--dur-tab) var(--ease-spring);
+  will-change: transform;
+}
+.nav-indicator::after {
+  content: "";
+  width: 34px;
+  height: 3px;
+  border-radius: 0 0 99px 99px;
+  background: var(--fire-bright);
+  box-shadow: 0 2px 10px var(--fire-glow);
+}
 .nav-btn {
   background: transparent; border: none; color: var(--muted);
   font-size: 0.66rem; font-weight: 700;
   display: flex; flex-direction: column; align-items: center; gap: 3px;
   padding: 4px 2px; cursor: pointer;
   white-space: nowrap;
+  transition: color 180ms ease, transform var(--dur-tap) var(--ease-spring);
 }
+.nav-btn:active { transform: scale(0.94); }
 .nav-btn.active { color: var(--fire-bright); }
 .nav-icon {
   width: 22px; height: 22px;
   display: flex; align-items: center; justify-content: center;
-  transition: transform 0.15s ease;
+  transition: transform var(--dur-tab) var(--ease-bounce);
 }
 .nav-icon svg {
   width: 20px; height: 20px;
@@ -567,7 +623,7 @@ header {
   stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
 }
 .nav-btn.active .nav-icon {
-  transform: translateY(-2px);
+  transform: scale(1.12) translateY(-2px);
   filter: drop-shadow(0 0 6px var(--fire-glow));
 }
 
@@ -656,7 +712,41 @@ header {
 .wo-cell-input.weight { color: var(--fire-bright); }
 
 .tab-pane { display: none; }
-.tab-pane.active { display: block; }
+.tab-pane.active {
+  display: block;
+  animation: tabEnter var(--dur-tab) var(--ease-spring);
+}
+
+@keyframes tabEnter {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes checkPop {
+  0% { transform: scale(0.8); }
+  55% { transform: scale(1.16); }
+  100% { transform: scale(1); }
+}
+
+@keyframes itemSlideIn {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes itemSlideOut {
+  from { opacity: 1; transform: scale(1) translateX(0); }
+  to { opacity: 0; transform: scale(0.95) translateX(10px); }
+}
+
+.anim-enter {
+  animation: itemSlideIn var(--dur-card) var(--ease-spring);
+}
+.anim-exit {
+  animation: itemSlideOut 220ms var(--ease-exit) forwards;
+  pointer-events: none;
+}
+
+button:active { transform: scale(0.96); }
 
 .log-row {
   display: flex; justify-content: space-between; align-items: center;
@@ -790,6 +880,12 @@ header {
   border-radius: 4px;
   background: var(--surface-2);
   border: 1px solid var(--border);
+  transition: transform var(--dur-tap) var(--ease-bounce), border-color 180ms ease;
+}
+.hm-cell:hover,
+.hm-cell:active {
+  transform: scale(1.22);
+  z-index: 2;
 }
 .hm-cell.hm-completed {
   background: var(--green);

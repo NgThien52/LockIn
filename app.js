@@ -23,6 +23,17 @@ let selectedBioKey = null;
 let viewYear = null;
 let viewMonth = null;
 let selectedWoDow = String(new Date().getDay());
+let lastAddedId = null;
+
+function animateExitAndRun(selector, callback) {
+  const el = document.querySelector(selector);
+  if (el) {
+    el.classList.add('anim-exit');
+    setTimeout(callback, 210);
+  } else {
+    callback();
+  }
+}
 
 function escapeHTML(str) {
   return String(str ?? '')
@@ -532,6 +543,7 @@ function addCoreGoal() {
   };
 
   day.goals[id] = task;
+  lastAddedId = id;
   input.value = '';
   renderAll();
   LockInSync.patchChanges({
@@ -559,15 +571,16 @@ function deleteCoreGoal(id) {
   const g = day.goals[id];
   if (!g) return;
 
-  // Xóa mềm (Tombstone): không xóa cứng để thiết bị khác không bao giờ hồi sinh bản cũ
-  const now = Date.now();
-  g.deleted = true;
-  g.deletedAt = now;
-  g.updatedAt = now;
+  animateExitAndRun(`.goal-item[data-task-id="${CSS.escape ? CSS.escape(id) : id}"]`, () => {
+    const now = Date.now();
+    g.deleted = true;
+    g.deletedAt = now;
+    g.updatedAt = now;
 
-  renderAll();
-  LockInSync.patchChanges({
-    [`days/${activeKey}/goals/${id}`]: g
+    renderAll();
+    LockInSync.patchChanges({
+      [`days/${activeKey}/goals/${id}`]: g
+    });
   });
 }
 
@@ -595,6 +608,7 @@ function addMilestone() {
   };
 
   appData.milestones[id] = ms;
+  lastAddedId = id;
   input.value = '';
   if (dlInput) dlInput.value = '';
 
@@ -628,17 +642,18 @@ function deleteMilestone(msId) {
   const ms = appData.milestones?.[msId];
   if (!ms) return;
 
-  // Xóa mềm (Tombstone)
-  const now = Date.now();
-  ms.deleted = true;
-  ms.deletedAt = now;
-  ms.updatedAt = now;
+  animateExitAndRun(`.ms-card[data-ms-id="${CSS.escape ? CSS.escape(msId) : msId}"]`, () => {
+    const now = Date.now();
+    ms.deleted = true;
+    ms.deletedAt = now;
+    ms.updatedAt = now;
 
-  renderMilestonesAndStats();
-  LockInSync.patchChanges({
-    [`milestones/${msId}/deleted`]: true,
-    [`milestones/${msId}/deletedAt`]: now,
-    [`milestones/${msId}/updatedAt`]: now
+    renderMilestonesAndStats();
+    LockInSync.patchChanges({
+      [`milestones/${msId}/deleted`]: true,
+      [`milestones/${msId}/deletedAt`]: now,
+      [`milestones/${msId}/updatedAt`]: now
+    });
   });
 }
 
@@ -679,12 +694,37 @@ function toggleMilestoneStep(msId, stepId) {
   const st = ms?.steps?.[stepId];
   if (!st || st.deleted) return;
 
+  // FLIP First: chụp vị trí Y của các thẻ mục tiêu trước khi sắp xếp lại
+  const firstTops = {};
+  document.querySelectorAll('#milestonesContainer .ms-card[data-ms-id]').forEach(el => {
+    firstTops[el.getAttribute('data-ms-id')] = el.getBoundingClientRect().top;
+  });
+
   const now = Date.now();
   st.done = !st.done;
   st.updatedAt = now;
   ms.updatedAt = now;
 
   renderMilestonesAndStats();
+
+  // FLIP Invert & Play: trượt mượt nếu thứ tự mục tiêu thay đổi (đạt 100% đẩy xuống cuối)
+  requestAnimationFrame(() => {
+    document.querySelectorAll('#milestonesContainer .ms-card[data-ms-id]').forEach(el => {
+      const id = el.getAttribute('data-ms-id');
+      const oldTop = firstTops[id];
+      if (oldTop === undefined) return;
+      const newTop = el.getBoundingClientRect().top;
+      const deltaY = oldTop - newTop;
+      if (Math.abs(deltaY) > 2) {
+        el.style.transition = 'none';
+        el.style.transform = `translateY(${deltaY}px)`;
+        el.getBoundingClientRect();
+        el.style.transition = 'transform 320ms var(--ease-spring), opacity 220ms ease';
+        el.style.transform = 'translateY(0)';
+      }
+    });
+  });
+
   LockInSync.patchChanges({
     [`milestones/${msId}/steps/${stepId}`]: st,
     [`milestones/${msId}/updatedAt`]: now
@@ -778,8 +818,10 @@ function renderMilestonesAndStats() {
     const dlBadge = getDeadlineBadgeHTML(ms, pct, todayKey);
     const safeMsId = escapeJsArg(ms.id);
 
+    const isNew = lastAddedId === ms.id;
+
     return `
-      <div class="ms-card ${isDoneAll ? 'ms-done-all' : ''}">
+      <div class="ms-card ${isDoneAll ? 'ms-done-all' : ''} ${isNew ? 'anim-enter' : ''}" data-ms-id="${escapeHTML(ms.id)}">
         <div class="ms-header">
           <div>
             <div class="ms-title">${escapeHTML(ms.title)}</div>
@@ -902,6 +944,7 @@ function addHabitTemplate() {
   };
 
   appData.habits[id] = habit;
+  lastAddedId = id;
   inp.value = '';
   renderAll();
   LockInSync.patchChanges({
@@ -973,15 +1016,17 @@ function deleteHabitTemplate(habitId) {
   const habit = appData.habits?.[habitId];
   if (!habit) return;
 
-  const now = Date.now();
-  habit.deleted = true;
-  habit.deletedAt = now;
-  habit.updatedAt = now;
-  renderAll();
-  LockInSync.patchChanges({
-    [`habits/${habitId}/deleted`]: true,
-    [`habits/${habitId}/deletedAt`]: now,
-    [`habits/${habitId}/updatedAt`]: now
+  animateExitAndRun(`.habit-card[data-habit-id="${CSS.escape ? CSS.escape(habitId) : habitId}"]`, () => {
+    const now = Date.now();
+    habit.deleted = true;
+    habit.deletedAt = now;
+    habit.updatedAt = now;
+    renderAll();
+    LockInSync.patchChanges({
+      [`habits/${habitId}/deleted`]: true,
+      [`habits/${habitId}/deletedAt`]: now,
+      [`habits/${habitId}/updatedAt`]: now
+    });
   });
 }
 
@@ -1074,8 +1119,10 @@ function renderHabitsTab() {
     const timeLabel = HABIT_TIME_SHORT[h.timeOfDay || 'anytime'] || 'Linh hoạt';
     const stats = calculateHabitIndividualStats(h);
 
+    const isNew = lastAddedId === h.id;
+
     return `
-      <div class="habit-card ${h.isActive ? '' : 'paused'}">
+      <div class="habit-card ${h.isActive ? '' : 'paused'} ${isNew ? 'anim-enter' : ''}" data-habit-id="${escapeHTML(h.id)}">
         <div class="habit-card-top">
           <div style="flex:1; min-width:0;">
             <div style="font-weight:800; font-size:0.92rem; color:var(--text); word-break:break-word;">${escapeHTML(h.title)}</div>
@@ -1263,8 +1310,9 @@ function renderAll() {
     ? `<div class="forge-card" style="text-align:center; color:var(--muted); font-size:0.82rem;">Chưa có việc cần làm nào cho ngày ${selD}/${selM}.</div>`
     : viewGoals.map(g => {
       const safeId = escapeJsArg(g.id);
+      const isNew = lastAddedId === g.id;
       return `
-        <div class="goal-item ${g.done ? 'done' : ''}">
+        <div class="goal-item ${g.done ? 'done' : ''} ${isNew ? 'anim-enter' : ''}" data-task-id="${escapeHTML(g.id)}">
           <div class="goal-left" onclick="toggleCoreGoal('${safeId}')">
             <div class="goal-ring">${g.done ? ICON_CHECK : ''}</div>
             <span class="goal-text" style="font-weight:700; font-size:0.9rem;">${escapeHTML(g.text)}</span>
@@ -1278,6 +1326,7 @@ function renderAll() {
   renderWorkoutTab();
   renderMilestonesAndStats();
   renderSyncMetaInfo();
+  lastAddedId = null;
 }
 
 /* ==================== WORKOUT TAB ==================== */
@@ -2066,10 +2115,19 @@ function restoreJSON(e) {
 
 function switchTab(tabName, btn) {
   document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
-  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+  const navBtns = Array.from(document.querySelectorAll('.nav-btn'));
+  navBtns.forEach(b => b.classList.remove('active'));
   const pane = document.getElementById('tab-' + tabName);
   if (pane) pane.classList.add('active');
-  if (btn) btn.classList.add('active');
+  const activeBtn = btn || document.querySelector(`.nav-btn[data-tab="${tabName}"]`);
+  if (activeBtn) {
+    activeBtn.classList.add('active');
+    const idx = navBtns.indexOf(activeBtn);
+    const ind = document.getElementById('navIndicator');
+    if (ind && idx >= 0) {
+      ind.style.transform = `translateX(${idx * 100}%)`;
+    }
+  }
   renderAll();
 }
 
@@ -2187,6 +2245,11 @@ function setupNativeAndroidBackButton() {
     setAppData: (next) => { appData = next; },
     onStatusChange: (status, detail, lastSuccessAt) => renderSyncStatusUI(status, detail, lastSuccessAt),
     onDataUpdated: () => {
+      // Chống nháy giao diện khi đang nhập liệu
+      const activeTag = document.activeElement && document.activeElement.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') {
+        return;
+      }
       loadSettingsUI();
       renderAll();
     }
