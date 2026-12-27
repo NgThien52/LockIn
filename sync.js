@@ -115,6 +115,8 @@
       updatedAt,
       deleted
     };
+    if (raw.linkedGoalId) item.linkedGoalId = String(raw.linkedGoalId);
+    if (raw.linkedMilestoneId) item.linkedMilestoneId = String(raw.linkedMilestoneId);
     if (deleted) {
       item.deletedAt = Number(raw.deletedAt) || updatedAt;
     }
@@ -173,6 +175,7 @@
       updatedAt,
       deleted
     };
+    if (raw.linkedGoalId) item.linkedGoalId = String(raw.linkedGoalId);
     if (deleted) {
       item.deletedAt = Number(raw.deletedAt) || updatedAt;
     }
@@ -281,6 +284,9 @@
       lines: Array.isArray(raw.lines) ? raw.lines : [],
       items: Array.isArray(raw.items) ? raw.items : [],
       snapshot: Array.isArray(raw.snapshot) ? raw.snapshot : [],
+      exercises: Array.isArray(raw.exercises) ? raw.exercises : [],
+      durationSeconds: Number(raw.durationSeconds) || 0,
+      dayOfWeek: raw.dayOfWeek !== undefined ? Number(raw.dayOfWeek) : undefined,
       createdAt,
       updatedAt,
       deleted

@@ -7,7 +7,7 @@
   <title>Lock In - Phát Triển Bản Thân</title>
   <link rel="icon" type="image/png" href="./logo.png" />
   <link rel="apple-touch-icon" href="./logo.png" />
-  <link rel="stylesheet" href="./style.css?v=1.2.4" />
+  <link rel="stylesheet" href="./style.css?v=1.3.0" />
 </head>
 <body>
 
@@ -82,11 +82,21 @@
       <span class="sub" id="coreCountBadge">0 / 0 Xong</span>
     </div>
 
-    <div style="display:flex; gap:8px; margin-bottom:12px;">
-      <input type="text" class="forge-input" style="margin-bottom:0;" id="newCoreInput" placeholder="Thêm việc ngắn hạn cần làm trong ngày..." onkeypress="if(event.key==='Enter') addCoreGoal()"/>
-      <button class="filter-chip active" style="border-radius:14px; padding:0 16px;" onclick="addCoreGoal()" aria-label="Thêm việc cần làm">
-        <svg class="ico ico-lg" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-      </button>
+    <div style="margin-bottom:12px;">
+      <div style="display:flex; gap:8px; margin-bottom:6px;">
+        <input type="text" class="forge-input" style="margin-bottom:0;" id="newCoreInput" placeholder="Thêm việc ngắn hạn cần làm trong ngày..." onkeypress="if(event.key==='Enter') addCoreGoal()"/>
+        <button class="filter-chip active" style="border-radius:14px; padding:0 16px;" onclick="addCoreGoal()" aria-label="Thêm việc cần làm">
+          <svg class="ico ico-lg" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+      </div>
+      <div class="goal-link-select-row">
+        <select class="forge-input goal-link-select" id="newCoreGoalSelect" onchange="onCoreGoalSelectChange()">
+          <option value="">🎯 Gắn mục tiêu (Không bắt buộc)</option>
+        </select>
+        <select class="forge-input goal-link-select" id="newCoreStepSelect" style="display:none;">
+          <option value="">-- Gắn chặng nhỏ (Tùy chọn) --</option>
+        </select>
+      </div>
     </div>
 
     <div id="coreGoalList"></div>
@@ -118,6 +128,12 @@
           <option value="custom">Chọn thứ cụ thể</option>
         </select>
         <button type="button" class="filter-chip active" style="border-radius:12px; padding:10px 14px;" onclick="addHabitTemplate()">Thêm thói quen</button>
+      </div>
+
+      <div style="margin-top:8px;">
+        <select class="forge-input goal-link-select" id="newHabitGoalSelect" style="margin-bottom:0;">
+          <option value="">🎯 Gắn mục tiêu (Không bắt buộc)</option>
+        </select>
       </div>
 
       <div id="habitCustomDaysRow" class="habit-custom-days" style="display:none;">
@@ -181,8 +197,16 @@
     <div class="wo-week-bar" id="woWeekBar"></div>
 
     <div class="forge-card" style="padding:11px 12px; margin-bottom:10px;">
-      <div style="display:grid; grid-template-columns: 0.9fr 1.4fr auto; gap:6px;">
-        <input type="text" class="forge-input" style="margin-bottom:0; padding:8px 10px; font-size:0.78rem;" id="woGroupInput" placeholder="Nhóm cơ (CHEST)"/>
+      <div class="wo-muscle-chips" id="woMuscleChips">
+        <button type="button" class="quick-habit-chip" onclick="pickWorkoutMuscle('Ngực')">Ngực</button>
+        <button type="button" class="quick-habit-chip" onclick="pickWorkoutMuscle('Lưng')">Lưng</button>
+        <button type="button" class="quick-habit-chip" onclick="pickWorkoutMuscle('Vai')">Vai</button>
+        <button type="button" class="quick-habit-chip" onclick="pickWorkoutMuscle('Tay')">Tay</button>
+        <button type="button" class="quick-habit-chip" onclick="pickWorkoutMuscle('Chân')">Chân</button>
+        <button type="button" class="quick-habit-chip" onclick="pickWorkoutMuscle('Bụng')">Bụng</button>
+      </div>
+      <div style="display:grid; grid-template-columns: 0.9fr 1.4fr auto; gap:6px; margin-top:8px;">
+        <input type="text" class="forge-input" style="margin-bottom:0; padding:8px 10px; font-size:0.78rem;" id="woGroupInput" placeholder="Nhóm cơ (Ngực)"/>
         <input type="text" class="forge-input" style="margin-bottom:0; padding:8px 10px; font-size:0.78rem;" id="woExInput" placeholder="Tên bài tập mới..." onkeypress="if(event.key==='Enter') addWorkoutExercise()"/>
         <button class="filter-chip active" style="border-radius:10px; padding:0 12px;" onclick="addWorkoutExercise()" title="Thêm bài tập">
           <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
@@ -201,12 +225,14 @@
     </div>
 
     <div class="forge-card" style="padding:12px;">
-      <div style="display:grid; grid-template-columns: 1.5fr 0.8fr; gap:6px; margin-bottom:10px;">
+      <div style="display:grid; grid-template-columns: 1.4fr 0.9fr; gap:6px; margin-bottom:10px;">
         <select class="forge-input" style="margin-bottom:0; padding:8px 10px; font-size:0.78rem;" id="woCompareExSelect" onchange="renderWorkoutCompare()">
-          <option value="">-- Chọn bài tập để so sánh --</option>
+          <option value="">-- Chọn bài tập để xem tiến bộ --</option>
         </select>
-        <select class="forge-input" style="margin-bottom:0; padding:8px 10px; font-size:0.78rem;" id="woFilterYearSelect" onchange="renderWorkoutTab()">
-          <option value="ALL">Tất cả năm</option>
+        <select class="forge-input" style="margin-bottom:0; padding:8px 10px; font-size:0.78rem;" id="woFilterRangeSelect" onchange="renderWorkoutTab()">
+          <option value="ALL">Tất cả</option>
+          <option value="30d">1 tháng</option>
+          <option value="90d">3 tháng</option>
         </select>
       </div>
 
@@ -226,6 +252,8 @@
           </div>
         </div>
         <div id="woDiffSummary" style="text-align:center; font-size:0.72rem; color:var(--fire-bright); font-weight:800; margin-top:8px;"></div>
+        <div id="woProgressChart" class="wo-svg-chart"></div>
+        <div id="woPlateauAlert" class="wo-plateau-alert" style="display:none;"></div>
       </div>
 
       <div id="workoutHistoryList"></div>
@@ -352,6 +380,40 @@
     </div>
 
     <div class="forge-card">
+      <div class="card-heading" style="color:var(--fire-bright); justify-content:space-between;">
+        <span style="display:flex; align-items:center; gap:7px;">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <span>Nhắc nhở việc cần làm hôm nay (Android)</span>
+        </span>
+        <label class="habit-switch" title="Bật / Tắt nhắc việc hôm nay">
+          <input type="checkbox" id="cfgReminderEnabled" checked onchange="saveReminderSettingsUI()"/>
+          <span class="habit-slider"></span>
+        </label>
+      </div>
+      <div style="font-size:0.74rem; color:var(--muted); margin-bottom:10px; line-height:1.45;">
+        Chỉ nhắc khi hôm nay còn việc ngắn hạn chưa hoàn thành. Tự động im lặng nếu đã xong 100% hoặc không có việc.
+      </div>
+      <div class="reminder-times-grid">
+        <div class="form-group" style="margin-bottom:0;">
+          <label>Sáng</label>
+          <input type="time" class="forge-input" style="margin-bottom:0; padding:8px;" id="cfgReminderMorning" value="08:30" onchange="saveReminderSettingsUI()"/>
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label>Chiều</label>
+          <input type="time" class="forge-input" style="margin-bottom:0; padding:8px;" id="cfgReminderAfternoon" value="14:30" onchange="saveReminderSettingsUI()"/>
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label>Tối</label>
+          <input type="time" class="forge-input" style="margin-bottom:0; padding:8px;" id="cfgReminderEvening" value="20:30" onchange="saveReminderSettingsUI()"/>
+        </div>
+      </div>
+      <button type="button" class="filter-chip" style="width:100%; margin-top:10px; padding:10px; border-radius:12px;" onclick="testTodoReminder()">
+        <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/></svg>
+        <span>Gửi thông báo thử nghiệm</span>
+      </button>
+    </div>
+
+    <div class="forge-card">
       <div class="card-heading">
         <svg class="ico" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
         <span>Sao lưu & Khôi phục dữ liệu</span>
@@ -373,10 +435,10 @@
       <div class="ota-version-row">
         <div>
           <div style="font-size:0.8rem; font-weight:800; color:var(--text);">
-            Phiên bản ứng dụng: <span id="otaVersionLabel" style="color:var(--fire-bright);">v1.2.4</span>
+            Phiên bản ứng dụng: <span id="otaVersionLabel" style="color:var(--fire-bright);">v1.3.0</span>
           </div>
           <div id="otaStatusLabel" style="font-size:0.72rem; color:var(--muted); margin-top:3px;">
-            Đang dùng bản v1.2.4
+            Đang dùng bản v1.3.0
           </div>
         </div>
         <button type="button" class="filter-chip active" id="checkOtaBtn" style="padding:8px 12px;" onclick="LockInOTA.checkForUpdates(true)">
@@ -425,8 +487,9 @@
 </nav>
 
 <script src="./quotes.js"></script>
-<script src="./sync.js?v=1.2.4"></script>
-<script src="./ota-updater.js?v=1.2.4"></script>
-<script src="./app.js?v=1.2.4"></script>
+<script src="./sync.js?v=1.3.0"></script>
+<script src="./notifications.js?v=1.3.0"></script>
+<script src="./ota-updater.js?v=1.3.0"></script>
+<script src="./app.js?v=1.3.0"></script>
 </body>
 </html>

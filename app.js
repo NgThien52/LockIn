@@ -452,6 +452,7 @@ function renderSyncStatusUI(status, detail, lastSuccessAt) {
   }
 
   renderSyncMetaInfo();
+  loadReminderSettingsUI();
 }
 
 function renderSyncMetaInfo() {
@@ -522,11 +523,132 @@ function renderDailyQuote() {
   `;
 }
 
+function populateGoalLinkSelects() {
+  const activeGoals = getActiveMilestones().filter(ms => !isGoalCompleted(ms));
+  const optionsHtml = `<option value="">🎯 Gắn mục tiêu (Không bắt buộc)</option>` +
+    activeGoals.map(ms => `<option value="${escapeHTML(ms.id)}">🎯 ${escapeHTML(ms.title)}</option>`).join('');
+
+  const coreSel = document.getElementById('newCoreGoalSelect');
+  if (coreSel) {
+    const prev = coreSel.value;
+    coreSel.innerHTML = optionsHtml;
+    if (prev && activeGoals.some(ms => ms.id === prev)) {
+      coreSel.value = prev;
+    }
+    onCoreGoalSelectChange();
+  }
+
+  const habitSel = document.getElementById('newHabitGoalSelect');
+  if (habitSel) {
+    const prev = habitSel.value;
+    habitSel.innerHTML = optionsHtml;
+    if (prev && activeGoals.some(ms => ms.id === prev)) {
+      habitSel.value = prev;
+    }
+  }
+}
+
+function onCoreGoalSelectChange() {
+  const coreSel = document.getElementById('newCoreGoalSelect');
+  const stepSel = document.getElementById('newCoreStepSelect');
+  if (!coreSel || !stepSel) return;
+
+  const goalId = coreSel.value;
+  if (!goalId || !appData.milestones?.[goalId]) {
+    stepSel.style.display = 'none';
+    stepSel.innerHTML = `<option value="">-- Gắn chặng nhỏ (Tùy chọn) --</option>`;
+    return;
+  }
+
+  const pendingSteps = getActiveSteps(appData.milestones[goalId]).filter(st => !st.done);
+  if (pendingSteps.length === 0) {
+    stepSel.style.display = 'none';
+    stepSel.innerHTML = `<option value="">-- Gắn chặng nhỏ (Tùy chọn) --</option>`;
+    return;
+  }
+
+  const prevStep = stepSel.value;
+  stepSel.style.display = 'block';
+  stepSel.innerHTML = `<option value="">-- Gắn chặng nhỏ (Tùy chọn) --</option>` +
+    pendingSteps.map(st => `<option value="${escapeHTML(st.id)}">↳ ${escapeHTML(st.text)}</option>`).join('');
+  if (prevStep && pendingSteps.some(st => st.id === prevStep)) {
+    stepSel.value = prevStep;
+  }
+}
+
+function getGoalLinkLabelHTML(linkedGoalId, linkedMilestoneId) {
+  if (!linkedGoalId) return '';
+  const ms = appData.milestones?.[linkedGoalId];
+  if (!ms || ms.deleted) return '';
+  let label = `🎯 ${ms.title}`;
+  if (linkedMilestoneId && ms.steps?.[linkedMilestoneId] && !ms.steps[linkedMilestoneId].deleted) {
+    label += ` • ${ms.steps[linkedMilestoneId].text}`;
+  }
+  return `<div class="goal-link-badge">${escapeHTML(label)}</div>`;
+}
+
+function getGoalActionStats(ms) {
+  const todayKey = getBioDateKey();
+  const [ty, tm, td] = todayKey.split('-').map(Number);
+  const todayUtc = Date.UTC(ty, tm - 1, td);
+  let actionCount = 0;
+  let lastActionKey = '';
+
+  Object.keys(appData.days || {}).forEach(dk => {
+    const goals = appData.days[dk]?.goals;
+    if (!goals || typeof goals !== 'object') return;
+    Object.values(goals).forEach(t => {
+      if (t && !t.deleted && t.done && t.linkedGoalId === ms.id) {
+        actionCount++;
+        if (!lastActionKey || dk > lastActionKey) lastActionKey = dk;
+      }
+    });
+  });
+
+  const habitsMap = appData.habits || {};
+  Object.values(appData.habitLogs || {}).forEach(l => {
+    if (!l || l.deleted) return;
+    const status = getHabitLogStatus(l);
+    if (status === 'completed') {
+      const h = habitsMap[l.habitId];
+      if (h && !h.deleted && h.linkedGoalId === ms.id) {
+        actionCount++;
+        if (l.date && (!lastActionKey || l.date > lastActionKey)) lastActionKey = l.date;
+      }
+    }
+  });
+
+  let daysSinceLast = 0;
+  let lastLabel = 'Chưa có';
+  if (lastActionKey && /^\d{4}-\d{2}-\d{2}$/.test(lastActionKey)) {
+    const [ly, lm, ld] = lastActionKey.split('-').map(Number);
+    daysSinceLast = Math.max(0, Math.round((todayUtc - Date.UTC(ly, lm - 1, ld)) / 86400000));
+    lastLabel = daysSinceLast === 0 ? 'Hôm nay' : `${daysSinceLast} ngày trước`;
+  } else if (ms.createdAt) {
+    const createdKey = getBioDateKey(new Date(ms.createdAt));
+    const [cy, cm, cd] = createdKey.split('-').map(Number);
+    daysSinceLast = Math.max(0, Math.round((todayUtc - Date.UTC(cy, cm - 1, cd)) / 86400000));
+  }
+
+  return { actionCount, lastActionKey, lastLabel, daysSinceLast };
+}
+
+function syncTodoRemindersIfReady() {
+  if (window.LockInNotifications && typeof window.LockInNotifications.syncTodayTodoReminders === 'function') {
+    window.LockInNotifications.syncTodayTodoReminders(appData, getBioDateKey());
+  }
+}
+
 /* ==================== VIỆC NGẮN HẠN TRONG NGÀY (XÓA MỀM + PATCH TỪNG ID) ==================== */
 function addCoreGoal() {
   const input = document.getElementById('newCoreInput');
   const text = input.value.trim();
   if (!text) return;
+
+  const goalSel = document.getElementById('newCoreGoalSelect');
+  const stepSel = document.getElementById('newCoreStepSelect');
+  const linkedGoalId = goalSel ? goalSel.value : '';
+  const linkedMilestoneId = (linkedGoalId && stepSel && stepSel.style.display !== 'none') ? stepSel.value : '';
 
   const activeKey = selectedBioKey || getBioDateKey();
   const day = ensureDayRecord(activeKey);
@@ -541,11 +663,14 @@ function addCoreGoal() {
     updatedAt: now,
     deleted: false
   };
+  if (linkedGoalId) task.linkedGoalId = linkedGoalId;
+  if (linkedMilestoneId) task.linkedMilestoneId = linkedMilestoneId;
 
   day.goals[id] = task;
   lastAddedId = id;
   input.value = '';
   renderAll();
+  syncTodoRemindersIfReady();
   LockInSync.patchChanges({
     [`days/${activeKey}/goals/${id}`]: task
   });
@@ -557,12 +682,30 @@ function toggleCoreGoal(id) {
   const g = day.goals[id];
   if (!g || g.deleted) return;
 
+  const now = Date.now();
   g.done = !g.done;
-  g.updatedAt = Date.now();
-  renderAll();
-  LockInSync.patchChanges({
+  g.updatedAt = now;
+
+  const patches = {
     [`days/${activeKey}/goals/${id}`]: g
-  });
+  };
+
+  // Nếu việc hôm nay gắn thẳng vào một chặng nhỏ của mục tiêu -> tự động hoàn thành chặng nhỏ đó
+  if (g.done && g.linkedGoalId && g.linkedMilestoneId) {
+    const ms = appData.milestones?.[g.linkedGoalId];
+    const st = ms?.steps?.[g.linkedMilestoneId];
+    if (ms && !ms.deleted && st && !st.deleted && !st.done) {
+      st.done = true;
+      st.updatedAt = now;
+      ms.updatedAt = now;
+      patches[`milestones/${g.linkedGoalId}/steps/${g.linkedMilestoneId}`] = st;
+      patches[`milestones/${g.linkedGoalId}/updatedAt`] = now;
+    }
+  }
+
+  renderAll();
+  syncTodoRemindersIfReady();
+  LockInSync.patchChanges(patches);
 }
 
 function deleteCoreGoal(id) {
@@ -578,6 +721,7 @@ function deleteCoreGoal(id) {
     g.updatedAt = now;
 
     renderAll();
+    syncTodoRemindersIfReady();
     LockInSync.patchChanges({
       [`days/${activeKey}/goals/${id}`]: g
     });
@@ -819,6 +963,8 @@ function renderMilestonesAndStats() {
     const safeMsId = escapeJsArg(ms.id);
 
     const isNew = lastAddedId === ms.id;
+    const actionStats = getGoalActionStats(ms);
+    const showNeglect = !isDoneAll && actionStats.daysSinceLast >= 5;
 
     return `
       <div class="ms-card ${isDoneAll ? 'ms-done-all' : ''} ${isNew ? 'anim-enter' : ''}" data-ms-id="${escapeHTML(ms.id)}">
@@ -826,6 +972,8 @@ function renderMilestonesAndStats() {
           <div>
             <div class="ms-title">${escapeHTML(ms.title)}</div>
             ${dlBadge}
+            <div class="ms-action-stats">⚡ Đã hành động: ${actionStats.actionCount} lượt • Gần nhất: ${escapeHTML(actionStats.lastLabel)}</div>
+            ${showNeglect ? `<div class="ms-neglect-pill">⚠️ Bỏ quên ${actionStats.daysSinceLast} ngày chưa có hành động</div>` : ''}
           </div>
           <div style="display:flex; align-items:center; gap:6px;">
             <span class="ms-pct">${doneCnt}/${total} (${pct}%)</span>
@@ -925,6 +1073,9 @@ function addHabitTemplate() {
     appData.habits = {};
   }
 
+  const goalSel = document.getElementById('newHabitGoalSelect');
+  const linkedGoalId = goalSel ? goalSel.value : '';
+
   const now = Date.now();
   const id = LockInSync.generateId('habit');
   const activeHabits = getActiveHabits();
@@ -942,6 +1093,7 @@ function addHabitTemplate() {
     updatedAt: now,
     deleted: false
   };
+  if (linkedGoalId) habit.linkedGoalId = linkedGoalId;
 
   appData.habits[id] = habit;
   lastAddedId = id;
@@ -1126,6 +1278,7 @@ function renderHabitsTab() {
         <div class="habit-card-top">
           <div style="flex:1; min-width:0;">
             <div style="font-weight:800; font-size:0.92rem; color:var(--text); word-break:break-word;">${escapeHTML(h.title)}</div>
+            ${getGoalLinkLabelHTML(h.linkedGoalId)}
             <div class="habit-meta">
               <span class="habit-badge time">${escapeHTML(timeLabel)}</span>
               <span class="habit-badge">${escapeHTML(freqLabel)}</span>
@@ -1203,6 +1356,7 @@ function renderDailyHabitsOnHome(todayKey) {
             <div class="goal-ring">${isDone ? ICON_CHECK : (isSkipped ? ICON_SHIELD : '')}</div>
             <div>
               <div class="goal-text" style="font-weight:700; font-size:0.9rem;">${escapeHTML(h.title)}</div>
+              ${getGoalLinkLabelHTML(appData.habits?.[h.habitId]?.linkedGoalId)}
               <div class="habit-daily-tag">
                 ${isSkipped
                   ? `${ICON_SHIELD}<span>Đã bảo lưu chuỗi hôm nay</span>`
@@ -1289,6 +1443,7 @@ function renderAll() {
 
   renderDailyQuote();
   renderMonthCalendar(todayKey);
+  populateGoalLinkSelects();
   renderDailyHabitsOnHome(todayKey);
 
   const viewGoals = getActiveGoalsForDay(selectedBioKey);
@@ -1315,7 +1470,10 @@ function renderAll() {
         <div class="goal-item ${g.done ? 'done' : ''} ${isNew ? 'anim-enter' : ''}" data-task-id="${escapeHTML(g.id)}">
           <div class="goal-left" onclick="toggleCoreGoal('${safeId}')">
             <div class="goal-ring">${g.done ? ICON_CHECK : ''}</div>
-            <span class="goal-text" style="font-weight:700; font-size:0.9rem;">${escapeHTML(g.text)}</span>
+            <div>
+              <div class="goal-text" style="font-weight:700; font-size:0.9rem;">${escapeHTML(g.text)}</div>
+              ${getGoalLinkLabelHTML(g.linkedGoalId, g.linkedMilestoneId)}
+            </div>
           </div>
           <button class="filter-chip" style="padding:6px 8px;" onclick="deleteCoreGoal('${safeId}')" aria-label="Xóa việc">${ICON_X}</button>
         </div>
@@ -1518,16 +1676,53 @@ function syncWorkoutScheduleDay(dowKey) {
   });
 }
 
+function pickWorkoutMuscle(name) {
+  const mInput = document.getElementById('woGroupInput');
+  const eInput = document.getElementById('woExInput');
+  if (mInput) mInput.value = name;
+  if (eInput) eInput.focus();
+}
+
+function ensureExerciseSets(ex) {
+  if (!ex) return [];
+  if (Array.isArray(ex.sets) && ex.sets.length > 0) {
+    return ex.sets;
+  }
+  const baseWeight = parseFloat(ex.curW || ex.prevW) || 0;
+  const legacyReps = [ex.s1, ex.s2, ex.s3, ex.s4]
+    .map(v => parseInt(String(v || '').trim(), 10))
+    .filter(n => !isNaN(n) && n > 0);
+
+  if (legacyReps.length > 0) {
+    ex.sets = legacyReps.map((r, i) => ({
+      setNumber: i + 1,
+      weightKg: baseWeight,
+      reps: r,
+      done: false
+    }));
+  } else {
+    const prevRepsArr = String(ex.prevReps || '').split('/').map(v => parseInt(v.trim(), 10)).filter(n => !isNaN(n) && n > 0);
+    const defaultCount = Math.max(3, prevRepsArr.length || 0);
+    ex.sets = Array.from({ length: defaultCount }, (_, i) => ({
+      setNumber: i + 1,
+      weightKg: baseWeight,
+      reps: prevRepsArr[i] || prevRepsArr[0] || 8,
+      done: false
+    }));
+  }
+  return ex.sets;
+}
+
 function addWorkoutExercise() {
   ensureWorkoutData();
   const mInput = document.getElementById('woGroupInput');
   const eInput = document.getElementById('woExInput');
-  const muscleName = (mInput.value.trim() || 'CHUNG').toUpperCase();
+  const muscleName = (mInput.value.trim() || 'Chung');
   const exName = eInput.value.trim();
   if (!exName) return alert('Hãy nhập tên bài tập!');
 
   const groups = appData.workoutV2.days[selectedWoDow];
-  let grp = groups.find(g => g.muscle.toUpperCase() === muscleName);
+  let grp = groups.find(g => g.muscle.toUpperCase() === muscleName.toUpperCase());
   if (!grp) {
     grp = { muscle: muscleName, exercises: [] };
     groups.push(grp);
@@ -1535,10 +1730,91 @@ function addWorkoutExercise() {
   grp.exercises.push({
     id: LockInSync.generateId('ex'),
     name: exName,
-    prevW: '', prevReps: '',
-    curW: '', s1: '', s2: '', s3: '', s4: ''
+    prevW: '',
+    prevReps: '',
+    prevDate: '',
+    prevSetsCount: 0,
+    sets: [
+      { setNumber: 1, weightKg: 0, reps: 8, done: false },
+      { setNumber: 2, weightKg: 0, reps: 8, done: false },
+      { setNumber: 3, weightKg: 0, reps: 8, done: false }
+    ]
   });
   eInput.value = '';
+  renderWorkoutTab();
+  syncWorkoutScheduleDay(selectedWoDow);
+}
+
+function adjustWorkoutSetWeight(gIdx, eIdx, sIdx, delta) {
+  ensureWorkoutData();
+  const ex = appData.workoutV2.days[selectedWoDow]?.[gIdx]?.exercises?.[eIdx];
+  const sets = ensureExerciseSets(ex);
+  const st = sets[sIdx];
+  if (!st) return;
+  const next = Math.max(0, Math.round(((Number(st.weightKg) || 0) + delta) * 10) / 10);
+  st.weightKg = next;
+  renderWorkoutTab();
+  syncWorkoutScheduleDay(selectedWoDow);
+}
+
+function adjustWorkoutSetReps(gIdx, eIdx, sIdx, delta) {
+  ensureWorkoutData();
+  const ex = appData.workoutV2.days[selectedWoDow]?.[gIdx]?.exercises?.[eIdx];
+  const sets = ensureExerciseSets(ex);
+  const st = sets[sIdx];
+  if (!st) return;
+  st.reps = Math.max(0, (parseInt(st.reps, 10) || 0) + delta);
+  renderWorkoutTab();
+  syncWorkoutScheduleDay(selectedWoDow);
+}
+
+function updateWorkoutSetField(gIdx, eIdx, sIdx, field, val) {
+  ensureWorkoutData();
+  const ex = appData.workoutV2.days[selectedWoDow]?.[gIdx]?.exercises?.[eIdx];
+  const sets = ensureExerciseSets(ex);
+  const st = sets[sIdx];
+  if (!st) return;
+  const num = parseFloat(val);
+  st[field] = isNaN(num) ? 0 : Math.max(0, num);
+  syncWorkoutScheduleDay(selectedWoDow);
+}
+
+function toggleWorkoutSetDone(gIdx, eIdx, sIdx) {
+  ensureWorkoutData();
+  const ex = appData.workoutV2.days[selectedWoDow]?.[gIdx]?.exercises?.[eIdx];
+  const sets = ensureExerciseSets(ex);
+  const st = sets[sIdx];
+  if (!st) return;
+  st.done = !st.done;
+  renderWorkoutTab();
+  syncWorkoutScheduleDay(selectedWoDow);
+}
+
+function addEmptyWorkoutSet(gIdx, eIdx) {
+  ensureWorkoutData();
+  const ex = appData.workoutV2.days[selectedWoDow]?.[gIdx]?.exercises?.[eIdx];
+  const sets = ensureExerciseSets(ex);
+  sets.push({
+    setNumber: sets.length + 1,
+    weightKg: 0,
+    reps: 8,
+    done: false
+  });
+  renderWorkoutTab();
+  syncWorkoutScheduleDay(selectedWoDow);
+}
+
+function copyPrevWorkoutSet(gIdx, eIdx) {
+  ensureWorkoutData();
+  const ex = appData.workoutV2.days[selectedWoDow]?.[gIdx]?.exercises?.[eIdx];
+  const sets = ensureExerciseSets(ex);
+  const last = sets[sets.length - 1] || { weightKg: 0, reps: 8 };
+  sets.push({
+    setNumber: sets.length + 1,
+    weightKg: Number(last.weightKg) || 0,
+    reps: parseInt(last.reps, 10) || 8,
+    done: false
+  });
   renderWorkoutTab();
   syncWorkoutScheduleDay(selectedWoDow);
 }
@@ -1570,40 +1846,73 @@ function commitWorkoutSession() {
   const lines = [];
   const items = [];
   const snapshot = [];
+  const exercisesRecord = [];
+  const bioKey = getBioDateKey();
+  const dateStr = bioKey.split('-').reverse().join('/');
 
   groups.forEach(g => {
     const snapExs = [];
     g.exercises.forEach(ex => {
-      const s1 = (ex.s1 || '').trim();
-      const s2 = (ex.s2 || '').trim();
-      const s3 = (ex.s3 || '').trim();
-      const s4 = (ex.s4 || '').trim();
-      const setsArr = [s1, s2, s3, s4].filter(Boolean);
-      const wNow = (ex.curW || '').trim();
+      const sets = ensureExerciseSets(ex);
+      const doneSets = sets.filter(s => s.done);
+      const activeSets = doneSets.length > 0 ? doneSets : sets.filter(s => (Number(s.weightKg) || 0) > 0 || (parseInt(s.reps, 10) || 0) > 0);
 
-      if (wNow || setsArr.length > 0) {
-        const finalW = wNow || ex.prevW || '';
-        const finalReps = setsArr.join(' / ');
-        lines.push(`${ex.name}: ${finalW ? finalW + 'kg' : '-'} (${finalReps || 'giữ mức'})`);
-        items.push({ muscle: g.muscle, name: ex.name, weight: finalW, reps: finalReps });
-        snapExs.push({ name: ex.name, weight: finalW, s1, s2, s3, s4 });
+      if (activeSets.length > 0) {
+        const maxWeightKg = activeSets.reduce((mx, s) => Math.max(mx, Number(s.weightKg) || 0), 0);
+        const bestReps = activeSets.reduce((mx, s) => Math.max(mx, parseInt(s.reps, 10) || 0), 0);
+        const totalVolume = Math.round(activeSets.reduce((sum, s) => sum + ((Number(s.weightKg) || 0) * (parseInt(s.reps, 10) || 0)), 0) * 10) / 10;
+        const repsJoin = activeSets.map(s => s.reps || 0).join(' / ');
 
-        if (wNow) ex.prevW = wNow;
-        if (finalReps) ex.prevReps = finalReps;
-        ex.curW = ''; ex.s1 = ''; ex.s2 = ''; ex.s3 = ''; ex.s4 = '';
+        lines.push(`${ex.name}: ${maxWeightKg ? maxWeightKg + 'kg' : '-'} (${repsJoin})`);
+        items.push({
+          muscle: g.muscle,
+          name: ex.name,
+          weight: String(maxWeightKg),
+          reps: repsJoin,
+          maxWeightKg,
+          bestReps,
+          totalVolume
+        });
+        snapExs.push({
+          name: ex.name,
+          weight: String(maxWeightKg),
+          s1: activeSets[0] ? `${activeSets[0].weightKg}kg×${activeSets[0].reps}` : '',
+          s2: activeSets[1] ? `${activeSets[1].weightKg}kg×${activeSets[1].reps}` : '',
+          s3: activeSets[2] ? `${activeSets[2].weightKg}kg×${activeSets[2].reps}` : '',
+          s4: activeSets[3] ? `${activeSets[3].weightKg}kg×${activeSets[3].reps}` : ''
+        });
+        exercisesRecord.push({
+          exerciseId: ex.id,
+          muscleGroup: g.muscle,
+          exerciseName: ex.name,
+          sets: activeSets.map((s, idx) => ({
+            setNumber: idx + 1,
+            weightKg: Number(s.weightKg) || 0,
+            reps: parseInt(s.reps, 10) || 0,
+            done: true
+          })),
+          maxWeightKg,
+          bestReps,
+          totalVolume
+        });
+
+        ex.prevW = String(maxWeightKg);
+        ex.prevReps = repsJoin;
+        ex.prevDate = dateStr.slice(0, 5);
+        ex.prevSetsCount = activeSets.length;
+        // Đặt lại trạng thái tick cho tuần kế tiếp nhưng giữ mức tạ/reps làm mốc
+        sets.forEach(s => { s.done = false; });
       }
     });
     if (snapExs.length > 0) snapshot.push({ muscle: g.muscle, exercises: snapExs });
   });
 
   if (lines.length === 0) {
-    return alert('Bạn chưa nhập mức tạ hoặc số reps mới nào ở các ô hôm nay!');
+    return alert('Hãy tick hoàn thành ít nhất 1 hiệp tập hoặc nhập mức tạ/reps trước khi chốt buổi tập!');
   }
 
   const dowObj = DOW_LIST.find(d => d.key === selectedWoDow);
   const muscleTags = groups.map(g => g.muscle).join(' - ');
-  const bioKey = getBioDateKey();
-  const dateStr = bioKey.split('-').reverse().join('/');
   const now = Date.now();
   const histId = LockInSync.generateId('whist');
 
@@ -1611,10 +1920,13 @@ function commitWorkoutSession() {
     id: histId,
     dateKey: bioKey,
     dateStr,
+    dayOfWeek: Number(selectedWoDow),
+    durationSeconds: woTimerState.elapsedSec || 0,
     header: `${dowObj ? dowObj.label : ''} (${dateStr}) • ${muscleTags}`,
     lines,
     items,
     snapshot,
+    exercises: exercisesRecord,
     createdAt: now,
     updatedAt: now,
     deleted: false
@@ -1658,21 +1970,94 @@ function toggleHistorySnapshot(id) {
 
 let currentCompareRecords = [];
 
+function filterHistoryByRange(historyList, rangeKey) {
+  if (!rangeKey || rangeKey === 'ALL') return historyList;
+  const daysBack = rangeKey === '30d' ? 30 : (rangeKey === '90d' ? 90 : 0);
+  if (!daysBack) return historyList;
+  const cutoffKey = shiftBioKey(getBioDateKey(), -daysBack);
+  return historyList.filter(h => !h.dateKey || h.dateKey >= cutoffKey);
+}
+
+function renderWorkoutProgressSVG(records) {
+  const chartEl = document.getElementById('woProgressChart');
+  if (!chartEl) return;
+  if (!records || records.length === 0) {
+    chartEl.innerHTML = '';
+    return;
+  }
+
+  const w = 320;
+  const h = 110;
+  const padX = 24;
+  const padY = 20;
+  const weights = records.map(r => parseFloat(r.weight) || 0);
+  const minW = Math.min(...weights);
+  const maxW = Math.max(...weights);
+  const spanW = Math.max(1, maxW - minW);
+
+  const pts = records.map((r, i) => {
+    const x = records.length === 1
+      ? w / 2
+      : padX + (i / (records.length - 1)) * (w - padX * 2);
+    const val = parseFloat(r.weight) || 0;
+    const y = (h - padY) - ((val - minW) / spanW) * (h - padY * 2);
+    return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, val, date: r.date };
+  });
+
+  const polyPoints = pts.map(p => `${p.x},${p.y}`).join(' ');
+  const dotsHtml = pts.map(p => `
+    <circle cx="${p.x}" cy="${p.y}" r="4" fill="#ff6b00" stroke="#262a33" stroke-width="1.5">
+      <title>${escapeHTML(p.date)}: ${p.val}kg</title>
+    </circle>
+    <text x="${p.x}" y="${Math.max(10, p.y - 7)}" text-anchor="middle" fill="#e2e8f0" font-size="8" font-weight="700">${p.val}kg</text>
+  `).join('');
+
+  chartEl.innerHTML = `
+    <div style="font-size:0.68rem; color:var(--muted); font-weight:800; margin-bottom:4px;">Biểu đồ mức tạ tối đa (kg)</div>
+    <svg viewBox="0 0 ${w} ${h}" style="width:100%; height:auto; display:block;">
+      <line x1="${padX}" y1="${h - padY}" x2="${w - padX}" y2="${h - padY}" stroke="#4b5366" stroke-width="1" stroke-dasharray="3 3"/>
+      ${pts.length > 1 ? `<polyline fill="none" stroke="#ff6b00" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" points="${polyPoints}"/>` : ''}
+      ${dotsHtml}
+    </svg>
+  `;
+}
+
 function renderWorkoutCompare() {
   const exSelect = document.getElementById('woCompareExSelect');
   const box = document.getElementById('woCompareBox');
+  const plateauEl = document.getElementById('woPlateauAlert');
   if (!exSelect || !box) return;
 
   const chosenEx = exSelect.value;
   if (!chosenEx) { box.style.display = 'none'; return; }
 
+  const rangeKey = document.getElementById('woFilterRangeSelect')?.value || 'ALL';
   const records = [];
-  const histAsc = [...getActiveWorkoutHistory()].reverse();
+  const histAsc = filterHistoryByRange([...getActiveWorkoutHistory()].reverse(), rangeKey);
+
   histAsc.forEach(h => {
     const dLabel = h.dateStr || (h.header.match(/\(([^)]+)\)/)?.[1]) || 'Không rõ ngày';
-    if (Array.isArray(h.items)) {
+    if (Array.isArray(h.exercises) && h.exercises.length > 0) {
+      h.exercises.filter(ex => ex.exerciseName.toLowerCase() === chosenEx.toLowerCase()).forEach(ex => {
+        const repsList = (ex.sets || []).map(s => s.reps || 0);
+        records.push({
+          date: dLabel,
+          weight: String(ex.maxWeightKg || 0),
+          reps: repsList.join(' / '),
+          bestReps: ex.bestReps || Math.max(0, ...repsList),
+          totalReps: repsList.reduce((a, b) => a + b, 0)
+        });
+      });
+    } else if (Array.isArray(h.items)) {
       h.items.filter(it => it.name.toLowerCase() === chosenEx.toLowerCase()).forEach(it => {
-        records.push({ date: dLabel, weight: it.weight, reps: it.reps });
+        const parts = String(it.reps || '').split('/').map(x => parseInt(x.trim(), 10)).filter(n => !isNaN(n));
+        records.push({
+          date: dLabel,
+          weight: it.weight,
+          reps: it.reps,
+          bestReps: parts.length > 0 ? Math.max(...parts) : 0,
+          totalReps: parts.reduce((a, b) => a + b, 0)
+        });
       });
     }
   });
@@ -1692,6 +2077,28 @@ function renderWorkoutCompare() {
   ).join('');
 
   updateWoTargetDetail();
+  renderWorkoutProgressSVG(records);
+
+  // Phát hiện chững tạ qua 3 buổi liên tiếp
+  if (plateauEl) {
+    if (records.length >= 3) {
+      const last3 = records.slice(-3);
+      const w0 = parseFloat(last3[0].weight) || 0;
+      const w1 = parseFloat(last3[1].weight) || 0;
+      const w2 = parseFloat(last3[2].weight) || 0;
+      const r0 = last3[0].totalReps;
+      const r1 = last3[1].totalReps;
+      const r2 = last3[2].totalReps;
+      if (w2 <= w1 && w1 <= w0 && r2 <= r1 && r1 <= r0) {
+        plateauEl.style.display = 'block';
+        plateauEl.textContent = `⚠️ Phát hiện chững tạ (3 buổi giữ nguyên ${w2}kg × ${last3[2].bestReps || 0} lần) — Gợi ý buổi tới tăng thêm +2.5kg ở hiệp 1 hoặc cố thêm +1–2 lần lặp.`;
+      } else {
+        plateauEl.style.display = 'none';
+      }
+    } else {
+      plateauEl.style.display = 'none';
+    }
+  }
 }
 
 function updateWoTargetDetail() {
@@ -1776,7 +2183,7 @@ function renderWorkoutTab() {
   const bodyEl = document.getElementById('workoutScheduleBody');
 
   if (groups.length === 0) {
-    bodyEl.innerHTML = `<div class="forge-card" style="text-align:center; color:var(--muted); font-size:0.82rem;">${dowLabel} chưa có bài tập nào. Nhập nhóm cơ & tên bài ở trên để thêm!</div>`;
+    bodyEl.innerHTML = `<div class="forge-card" style="text-align:center; color:var(--muted); font-size:0.82rem;">${dowLabel} chưa có bài tập nào. Chọn nhóm cơ & nhập tên bài ở trên để tạo khung lịch cố định cho ${dowLabel}!</div>`;
   } else {
     bodyEl.innerHTML = groups.map((grp, gIdx) => `
       <div class="wo-sheet-card">
@@ -1784,73 +2191,71 @@ function renderWorkoutTab() {
           <span>${escapeHTML(grp.muscle)}</span>
           <span style="font-size:0.68rem; color:var(--muted); font-weight:700;">${grp.exercises.length} bài</span>
         </div>
-        <table class="wo-sheet-table">
-          <thead>
-            <tr>
-              <th>Bài tập & Mục tiêu</th>
-              <th style="color:var(--fire-bright);">Tạ</th>
-              <th>S1</th>
-              <th>S2</th>
-              <th>S3</th>
-              <th>S4</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            ${grp.exercises.map((ex, eIdx) => {
-              const prevText = (ex.prevW || ex.prevReps)
-                ? `Cũ: ${ex.prevW ? ex.prevW + 'kg' : ''}${ex.prevW && ex.prevReps ? ' • ' : ''}${ex.prevReps || ''}`
-                : '';
-              const advice = getProgressiveAdvice(ex, activeHistory);
-              return `
-                <tr>
-                  <td class="wo-ex-cell">
-                    <div class="wo-ex-title">${escapeHTML(ex.name)}</div>
-                    ${prevText ? `<span class="wo-prev-badge">${escapeHTML(prevText)}</span>` : ''}
-                    ${advice.targetText ? `<div class="wo-target-badge">${escapeHTML(advice.targetText)}</div>` : ''}
-                    ${advice.isPlateau ? `<div class="wo-plateau-badge">⚠ Chững 3 buổi • Đổi nhịp/Tăng nhẹ</div>` : ''}
-                  </td>
-                  <td><input class="wo-cell-input weight" value="${escapeHTML(ex.curW || '')}" placeholder="${escapeHTML(ex.prevW || '-')}" onchange="updateWorkoutCell(${gIdx},${eIdx},'curW',this.value)"/></td>
-                  <td><input class="wo-cell-input" value="${escapeHTML(ex.s1 || '')}" placeholder="-" onchange="updateWorkoutCell(${gIdx},${eIdx},'s1',this.value)"/></td>
-                  <td><input class="wo-cell-input" value="${escapeHTML(ex.s2 || '')}" placeholder="-" onchange="updateWorkoutCell(${gIdx},${eIdx},'s2',this.value)"/></td>
-                  <td><input class="wo-cell-input" value="${escapeHTML(ex.s3 || '')}" placeholder="-" onchange="updateWorkoutCell(${gIdx},${eIdx},'s3',this.value)"/></td>
-                  <td><input class="wo-cell-input" value="${escapeHTML(ex.s4 || '')}" placeholder="-" onchange="updateWorkoutCell(${gIdx},${eIdx},'s4',this.value)"/></td>
-                  <td>
-                    <button style="background:none; border:none; color:var(--muted); cursor:pointer; padding:2px;" onclick="deleteWorkoutExercise(${gIdx},${eIdx})">${ICON_X}</button>
-                  </td>
-                </tr>
-              `;
-            }).join('')}
-          </tbody>
-        </table>
+        ${grp.exercises.map((ex, eIdx) => {
+          const sets = ensureExerciseSets(ex);
+          const advice = getProgressiveAdvice(ex, activeHistory);
+          const prevParts = String(ex.prevReps || '').split('/').map(v => parseInt(v.trim(), 10)).filter(n => !isNaN(n));
+          const prevBestRep = prevParts.length > 0 ? Math.max(...prevParts) : 0;
+          const prevSummary = (ex.prevW || ex.prevReps)
+            ? `Buổi trước${ex.prevDate ? ' (' + ex.prevDate + ')' : ''}: ${ex.prevSetsCount || prevParts.length || sets.length} hiệp • Cao nhất ${ex.prevW || 0}kg × ${prevBestRep || '-'} lần`
+            : '';
+
+          return `
+            <div class="wo-ex-card">
+              <div class="wo-ex-card-hdr">
+                <div style="flex:1; min-width:0;">
+                  <div class="wo-ex-title" style="font-size:0.86rem;">${escapeHTML(ex.name)}</div>
+                  ${prevSummary ? `<div class="wo-prev-badge">${escapeHTML(prevSummary)}</div>` : ''}
+                  ${advice.targetText ? `<div class="wo-target-badge">${escapeHTML(advice.targetText)}</div>` : ''}
+                  ${advice.isPlateau ? `<div class="wo-plateau-badge">⚠ Chững 3 buổi • Tăng +2.5kg hoặc +1–2 lần</div>` : ''}
+                </div>
+                <button type="button" style="background:none; border:none; color:var(--muted); cursor:pointer; padding:2px;" onclick="deleteWorkoutExercise(${gIdx},${eIdx})" title="Xóa bài tập">${ICON_X}</button>
+              </div>
+
+              ${sets.map((st, sIdx) => `
+                <div class="wo-set-row">
+                  <div class="wo-set-num">H${sIdx + 1}</div>
+                  <div class="wo-stepper">
+                    <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetWeight(${gIdx},${eIdx},${sIdx},-2.5)">-2.5</button>
+                    <input type="number" step="0.5" class="wo-step-input w" value="${Number(st.weightKg) || 0}" onchange="updateWorkoutSetField(${gIdx},${eIdx},${sIdx},'weightKg',this.value)" aria-label="Mức tạ kg"/>
+                    <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetWeight(${gIdx},${eIdx},${sIdx},2.5)">+2.5</button>
+                  </div>
+                  <div class="wo-stepper">
+                    <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetReps(${gIdx},${eIdx},${sIdx},-1)">-1</button>
+                    <input type="number" class="wo-step-input" value="${parseInt(st.reps, 10) || 0}" onchange="updateWorkoutSetField(${gIdx},${eIdx},${sIdx},'reps',this.value)" aria-label="Số lần lặp"/>
+                    <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetReps(${gIdx},${eIdx},${sIdx},1)">+1</button>
+                  </div>
+                  <button type="button" class="wo-set-check ${st.done ? 'done' : ''}" onclick="toggleWorkoutSetDone(${gIdx},${eIdx},${sIdx})" aria-label="Hoàn thành hiệp">${st.done ? ICON_CHECK : ''}</button>
+                </div>
+              `).join('')}
+
+              <div class="wo-set-actions">
+                <button type="button" class="filter-chip" style="padding:6px 8px; font-size:0.7rem;" onclick="addEmptyWorkoutSet(${gIdx},${eIdx})">+ Thêm hiệp trống</button>
+                <button type="button" class="filter-chip" style="padding:6px 8px; font-size:0.7rem; border-color:rgba(255,107,0,0.4); color:var(--fire-bright);" onclick="copyPrevWorkoutSet(${gIdx},${eIdx})">⧉ Sao chép hiệp trên</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
       </div>
     `).join('');
   }
 
   const exSet = new Set();
-  const yearSet = new Set();
   Object.values(wo.days).forEach(dayGrps => dayGrps.forEach(g => g.exercises.forEach(ex => exSet.add(ex.name))));
   activeHistory.forEach(h => {
     if (Array.isArray(h.items)) h.items.forEach(it => exSet.add(it.name));
-    const yr = h.dateKey ? h.dateKey.slice(0, 4) : (h.header.match(/\/(\d{4})\)/)?.[1]);
-    if (yr) yearSet.add(yr);
+    if (Array.isArray(h.exercises)) h.exercises.forEach(ex => exSet.add(ex.exerciseName));
   });
 
   const exSel = document.getElementById('woCompareExSelect');
   const prevExVal = exSel.value;
-  exSel.innerHTML = `<option value="">-- Chọn bài tập để so sánh --</option>` +
+  exSel.innerHTML = `<option value="">-- Chọn bài tập để xem tiến bộ --</option>` +
     Array.from(exSet).map(name => `<option value="${escapeHTML(name)}" ${name === prevExVal ? 'selected' : ''}>${escapeHTML(name)}</option>`).join('');
 
-  const yrSel = document.getElementById('woFilterYearSelect');
-  const prevYrVal = yrSel.value || 'ALL';
-  yrSel.innerHTML = `<option value="ALL">Tất cả năm</option>` +
-    Array.from(yearSet).sort().reverse().map(y => `<option value="${y}" ${y === prevYrVal ? 'selected' : ''}>Năm ${y}</option>`).join('');
-
+  const rangeKey = document.getElementById('woFilterRangeSelect')?.value || 'ALL';
   renderWorkoutCompare();
 
-  const filteredHist = prevYrVal === 'ALL'
-    ? activeHistory
-    : activeHistory.filter(h => (h.dateKey && h.dateKey.startsWith(prevYrVal)) || h.header.includes('/' + prevYrVal + ')'));
+  const filteredHist = filterHistoryByRange(activeHistory, rangeKey);
 
   document.getElementById('woHistoryCount').textContent = `${filteredHist.length} buổi`;
   document.getElementById('workoutHistoryList').innerHTML = filteredHist.length === 0
@@ -1896,6 +2301,42 @@ function showFirebaseSaveFeedback(message, isError = false) {
   }, 5000);
 }
 
+function loadReminderSettingsUI() {
+  if (!window.LockInNotifications) return;
+  const r = window.LockInNotifications.getSettings();
+  const enEl = document.getElementById('cfgReminderEnabled');
+  const mEl = document.getElementById('cfgReminderMorning');
+  const aEl = document.getElementById('cfgReminderAfternoon');
+  const eEl = document.getElementById('cfgReminderEvening');
+  if (enEl) enEl.checked = Boolean(r.enabled);
+  if (mEl) mEl.value = r.reminderTimes?.[0] || '08:30';
+  if (aEl) aEl.value = r.reminderTimes?.[1] || '14:30';
+  if (eEl) eEl.value = r.reminderTimes?.[2] || '20:30';
+}
+
+function saveReminderSettingsUI() {
+  if (!window.LockInNotifications) return;
+  const enEl = document.getElementById('cfgReminderEnabled');
+  const mEl = document.getElementById('cfgReminderMorning');
+  const aEl = document.getElementById('cfgReminderAfternoon');
+  const eEl = document.getElementById('cfgReminderEvening');
+  window.LockInNotifications.updateSettings({
+    enabled: enEl ? enEl.checked : true,
+    reminderTimes: [
+      mEl?.value || '08:30',
+      aEl?.value || '14:30',
+      eEl?.value || '20:30'
+    ]
+  });
+  syncTodoRemindersIfReady();
+}
+
+function testTodoReminder() {
+  if (window.LockInNotifications) {
+    window.LockInNotifications.sendTestNotification(appData, getBioDateKey());
+  }
+}
+
 function loadSettingsUI() {
   const s = appData.settings || {};
   const resetEl = document.getElementById('cfgResetHour');
@@ -1914,6 +2355,7 @@ function loadSettingsUI() {
   }
 
   renderSyncMetaInfo();
+  loadReminderSettingsUI();
 }
 
 function saveSettings() {
@@ -2291,6 +2733,7 @@ function setupNativeAndroidBackButton() {
       }
       loadSettingsUI();
       renderAll();
+      syncTodoRemindersIfReady();
     }
   });
 
@@ -2329,4 +2772,5 @@ function setupNativeAndroidBackButton() {
     const moved = await LockInSync.runSafeAutoRollover(getBioDateKey());
     if (moved > 0) renderAll();
   }
+  syncTodoRemindersIfReady();
 })();
