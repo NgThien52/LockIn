@@ -14,8 +14,8 @@
   const STORAGE_KEY = 'focus_os_v1_data';
   const OFFLINE_QUEUE_KEY = 'lockin_offline_queue_v1';
   const DEVICE_ID_KEY = 'lockin_device_id_v1';
-  const ROOT_NODE = 'trinh theo dõi kỷ luật';
-  const LEGACY_ROOT_NODE = 'discipline_tracker';
+  const DEFAULT_FIREBASE_URL = 'https://ntt-store-44e54-default-rtdb.asia-southeast1.firebasedatabase.app';
+  const DEFAULT_ROOT_BRANCH = 'trinh theo dõi kỷ luật';
   const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
   const DEBOUNCE_PUSH_MS = 700;
 
@@ -68,7 +68,8 @@
     return {
       settings: {
         resetHour: 5,
-        firebaseUrl: '',
+        firebaseUrl: DEFAULT_FIREBASE_URL,
+        rootBranch: DEFAULT_ROOT_BRANCH,
         userKey: 'ngthien52',
         updatedAt: 0
       },
@@ -278,9 +279,22 @@
     return item;
   }
 
+  function isAppDataEmpty(data) {
+    if (!isPlainObject(data)) return true;
+    const hasDays = isPlainObject(data.days) && Object.keys(data.days).some(k => {
+      const d = data.days[k];
+      return d && ((isPlainObject(d.goals) && Object.keys(d.goals).length > 0) || (Array.isArray(d.goals) && d.goals.length > 0));
+    });
+    const hasMs = (isPlainObject(data.milestones) && Object.keys(data.milestones).length > 0) || (Array.isArray(data.milestones) && data.milestones.length > 0);
+    const hasHabits = isPlainObject(data.habits) && Object.keys(data.habits).length > 0;
+    const hasWoDays = isPlainObject(data.workoutV2?.days) && Object.values(data.workoutV2.days).some(arr => Array.isArray(arr) && arr.length > 0);
+    const hasWoHist = (isPlainObject(data.workoutV2?.history) && Object.keys(data.workoutV2.history).length > 0) || (Array.isArray(data.workoutV2?.history) && data.workoutV2.history.length > 0);
+    return !(hasDays || hasMs || hasHabits || hasWoDays || hasWoHist);
+  }
+
   function hasLegacyArraySchema(raw) {
     if (!isPlainObject(raw)) return false;
-    if (Array.isArray(raw.milestones)) return true;
+    if (Array.isArray(raw.milestones) || Array.isArray(raw.goals) || Array.isArray(raw.tasks)) return true;
     if (raw.workoutV2 && Array.isArray(raw.workoutV2.history)) return true;
     if (isPlainObject(raw.days)) {
       for (const dk of Object.keys(raw.days)) {
@@ -305,9 +319,12 @@
     const fallbackTs = Number(raw.lastUpdated) || 0;
 
     if (isPlainObject(raw.settings)) {
+      const rawUrl = String(raw.settings.firebaseUrl || '').trim().replace(/\/+$/, '');
+      const rawBranch = String(raw.settings.rootBranch || '').trim().replace(/^\/+|\/+$/g, '');
       base.settings = {
         resetHour: raw.settings.resetHour !== undefined ? Number(raw.settings.resetHour) : 5,
-        firebaseUrl: String(raw.settings.firebaseUrl || '').trim().replace(/\/+$/, ''),
+        firebaseUrl: rawUrl || DEFAULT_FIREBASE_URL,
+        rootBranch: rawBranch || DEFAULT_ROOT_BRANCH,
         userKey: String(raw.settings.userKey || 'ngthien52').trim() || 'ngthien52',
         updatedAt: Number(raw.settings.updatedAt) || fallbackTs
       };
@@ -351,6 +368,23 @@
       });
     }
 
+    // Hỗ trợ tương thích ngược nếu dữ liệu cũ lưu phẳng ở khóa `tasks`
+    if (raw.tasks) {
+      const flatTasks = Array.isArray(raw.tasks) ? raw.tasks : (isPlainObject(raw.tasks) ? Object.values(raw.tasks) : []);
+      flatTasks.forEach(t => {
+        if (!t || typeof t !== 'object') return;
+        const dk = String(t.targetDate || t.date || new Date(Number(t.createdAt) || Date.now()).toISOString().slice(0, 10));
+        if (!base.days[dk]) base.days[dk] = { goals: {}, sessions: {} };
+        const norm = normalizeTaskItem(t, dk, fallbackTs);
+        if (norm) {
+          const existing = base.days[dk].goals[norm.id];
+          if (!existing || norm.updatedAt > existing.updatedAt) {
+            base.days[dk].goals[norm.id] = norm;
+          }
+        }
+      });
+    }
+
     const rawHabits = raw.habits;
     const habitList = Array.isArray(rawHabits) ? rawHabits : (isPlainObject(rawHabits) ? Object.values(rawHabits) : []);
     habitList.forEach(h => {
@@ -375,7 +409,7 @@
       }
     });
 
-    const rawMilestones = raw.milestones;
+    const rawMilestones = raw.milestones || raw.goals;
     const msList = Array.isArray(rawMilestones) ? rawMilestones : (isPlainObject(rawMilestones) ? Object.values(rawMilestones) : []);
     msList.forEach(m => {
       const norm = normalizeMilestoneItem(m, fallbackTs);
@@ -387,13 +421,14 @@
       }
     });
 
-    if (isPlainObject(raw.workoutV2)) {
-      const rawWoDays = isPlainObject(raw.workoutV2.days) ? raw.workoutV2.days : {};
+    const rawWo = raw.workoutV2 || raw.workouts;
+    if (isPlainObject(rawWo)) {
+      const rawWoDays = isPlainObject(rawWo.days) ? rawWo.days : {};
       ['1', '2', '3', '4', '5', '6', '0'].forEach(k => {
         base.workoutV2.days[k] = Array.isArray(rawWoDays[k]) ? rawWoDays[k] : [];
       });
 
-      const rawHist = raw.workoutV2.history;
+      const rawHist = rawWo.history;
       const histList = Array.isArray(rawHist) ? rawHist : (isPlainObject(rawHist) ? Object.values(rawHist) : []);
       histList.forEach(h => {
         const norm = normalizeWorkoutHistoryItem(h, fallbackTs);
@@ -405,7 +440,7 @@
         }
       });
 
-      base.workoutV2.scheduleUpdatedAt = Number(raw.workoutV2.scheduleUpdatedAt) || fallbackTs;
+      base.workoutV2.scheduleUpdatedAt = Number(rawWo.scheduleUpdatedAt) || fallbackTs;
     }
 
     if (isPlainObject(raw.meta)) {
@@ -532,7 +567,8 @@
     const remSetTs = Number(rem.settings.updatedAt) || 0;
     merged.settings = {
       resetHour: remSetTs >= locSetTs ? rem.settings.resetHour : loc.settings.resetHour,
-      firebaseUrl: loc.settings.firebaseUrl || rem.settings.firebaseUrl || '',
+      firebaseUrl: loc.settings.firebaseUrl || rem.settings.firebaseUrl || DEFAULT_FIREBASE_URL,
+      rootBranch: loc.settings.rootBranch || rem.settings.rootBranch || DEFAULT_ROOT_BRANCH,
       userKey: loc.settings.userKey || rem.settings.userKey || 'ngthien52',
       updatedAt: Math.max(locSetTs, remSetTs)
     };
@@ -723,20 +759,23 @@
     getFirebaseEndpoint(subPath) {
       const data = this.getAppData ? this.getAppData() : null;
       const url = (data?.settings?.firebaseUrl || '').trim().replace(/\/+$/, '');
-      const key = (data?.settings?.userKey || 'ngthien52').trim() || 'ngthien52';
-      if (!url) return null;
+      const branch = (data?.settings?.rootBranch || DEFAULT_ROOT_BRANCH).trim().replace(/^\/+|\/+$/g, '');
+      if (!url || !branch) return null;
+      const branchPath = branch.split('/').map(seg => encodeURIComponent(seg)).join('/');
       const suffix = subPath ? `/${subPath.split('/').map(seg => encodeURIComponent(seg)).join('/')}` : '';
-      return `${url}/${encodeURIComponent(ROOT_NODE)}/${encodeURIComponent(key)}${suffix}.json`;
+      return `${url}/${branchPath}${suffix}.json`;
     },
 
     getLegacyFallbackEndpoints() {
       const data = this.getAppData ? this.getAppData() : null;
       const url = (data?.settings?.firebaseUrl || '').trim().replace(/\/+$/, '');
+      const branch = (data?.settings?.rootBranch || DEFAULT_ROOT_BRANCH).trim().replace(/^\/+|\/+$/g, '');
       const key = (data?.settings?.userKey || 'ngthien52').trim() || 'ngthien52';
       if (!url) return [];
+      const branchPath = branch.split('/').map(seg => encodeURIComponent(seg)).join('/');
       return [
-        `${url}/${encodeURIComponent(LEGACY_ROOT_NODE)}/${encodeURIComponent(key)}.json`,
-        `${url}/${encodeURIComponent(ROOT_NODE)}.json`
+        `${url}/${branchPath}/${encodeURIComponent(key)}.json`,
+        `${url}/discipline_tracker/${encodeURIComponent(key)}.json`
       ];
     },
 
@@ -769,6 +808,16 @@
       saveOfflineQueue(queue);
     },
 
+    formatHttpError(status) {
+      if (status === 401 || status === 403) {
+        return `Lỗi quyền truy cập Firebase (HTTP ${status} - Kiểm tra Rules)`;
+      }
+      if (status === 404) {
+        return `Không tìm thấy đường dẫn nhánh Firebase (HTTP 404)`;
+      }
+      return `Lỗi kết nối Firebase (HTTP ${status})`;
+    },
+
     async sendPatchToFirebase(pathMap) {
       const endpoint = this.getFirebaseEndpoint();
       if (!endpoint) {
@@ -778,7 +827,7 @@
 
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         this.enqueuePaths(pathMap);
-        this.setStatus('offline', 'Không có kết nối mạng');
+        this.setStatus('offline', 'Thiết bị đang mất kết nối Internet');
         return false;
       }
 
@@ -790,12 +839,20 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(pathMap)
         });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) {
+          const msg = this.formatHttpError(res.status);
+          console.error('[LockInSync] PATCH error:', res.status, endpoint);
+          this.enqueuePaths(pathMap);
+          this.setStatus('error', msg);
+          return false;
+        }
         this.setStatus('synced');
         return true;
       } catch (e) {
+        console.error('[LockInSync] PATCH network error:', e, endpoint);
         this.enqueuePaths(pathMap);
-        this.setStatus('offline', e.message);
+        const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+        this.setStatus(isOffline ? 'offline' : 'error', isOffline ? 'Thiết bị đang mất kết nối Internet' : `Lỗi mạng: ${e.message}`);
         return false;
       } finally {
         this.isSyncing = false;
@@ -837,7 +894,9 @@
         this.setStatus('synced');
         return true;
       } catch (e) {
-        this.setStatus('offline', e.message);
+        console.error('[LockInSync] pullAndMerge error:', e, endpoint);
+        const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+        this.setStatus(isOffline ? 'offline' : 'error', isOffline ? 'Thiết bị đang mất kết nối Internet' : `Lỗi kết nối Firebase: ${e.message}`);
         return false;
       } finally {
         this.isSyncing = false;
@@ -931,7 +990,7 @@
       }
 
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        this.setStatus('offline', 'Không có kết nối mạng');
+        this.setStatus('offline', 'Thiết bị đang mất kết nối Internet');
         return false;
       }
 
@@ -940,21 +999,34 @@
 
       try {
         const res = await fetch(`${endpoint}?t=${Date.now()}`, { cache: 'no-store' });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) {
+          const msg = this.formatHttpError(res.status);
+          console.error('[LockInSync] GET error:', res.status, endpoint);
+          this.setStatus('error', msg);
+          return false;
+        }
         let remoteRaw = await res.json();
 
-        // Nếu nhánh "trinh theo dõi kỷ luật/{userKey}" chưa có dữ liệu, kiểm tra an toàn nhánh cũ để migrate không mất dữ liệu
-        if (!remoteRaw || typeof remoteRaw !== 'object' || Object.keys(remoteRaw).length === 0) {
-          for (const fallbackUrl of this.getLegacyFallbackEndpoints()) {
-            try {
-              const fbRes = await fetch(`${fallbackUrl}?t=${Date.now()}`, { cache: 'no-store' });
-              if (!fbRes.ok) continue;
-              const fbData = await fbRes.json();
-              if (fbData && typeof fbData === 'object' && (fbData.days || fbData.milestones || fbData.workoutV2 || fbData.habits)) {
-                remoteRaw = fbData;
-                break;
-              }
-            } catch (err) {}
+        // Nếu cấp nhánh gốc chỉ chứa sub-node userKey (hoặc nhánh cũ), tự động đọc từ đó để migrate không mất dữ liệu
+        const hasCoreDataAtRoot = remoteRaw && typeof remoteRaw === 'object' && (
+          remoteRaw.days || remoteRaw.milestones || remoteRaw.workoutV2 || remoteRaw.habits || remoteRaw.tasks || remoteRaw.goals
+        );
+        if (!hasCoreDataAtRoot) {
+          const localUserKey = (this.getAppData?.()?.settings?.userKey || 'ngthien52').trim();
+          if (remoteRaw && typeof remoteRaw === 'object' && remoteRaw[localUserKey] && typeof remoteRaw[localUserKey] === 'object') {
+            remoteRaw = remoteRaw[localUserKey];
+          } else {
+            for (const fallbackUrl of this.getLegacyFallbackEndpoints()) {
+              try {
+                const fbRes = await fetch(`${fallbackUrl}?t=${Date.now()}`, { cache: 'no-store' });
+                if (!fbRes.ok) continue;
+                const fbData = await fbRes.json();
+                if (fbData && typeof fbData === 'object' && (fbData.days || fbData.milestones || fbData.workoutV2 || fbData.habits || fbData.tasks || fbData.goals)) {
+                  remoteRaw = fbData;
+                  break;
+                }
+              } catch (err) {}
+            }
           }
         }
 
@@ -964,20 +1036,26 @@
         let merged;
         let needsSchemaUpgradePush = false;
 
-        if (remoteRaw && typeof remoteRaw === 'object') {
+        if (remoteRaw && typeof remoteRaw === 'object' && Object.keys(remoteRaw).length > 0) {
           if (forceRemote) {
             merged = normalizeAppData(remoteRaw);
-            // Giữ lại firebaseUrl/userKey hiện tại
             merged.settings.firebaseUrl = localData.settings.firebaseUrl || merged.settings.firebaseUrl;
+            merged.settings.rootBranch = localData.settings.rootBranch || merged.settings.rootBranch;
             merged.settings.userKey = localData.settings.userKey || merged.settings.userKey;
             saveOfflineQueue({});
+          } else if (isAppDataEmpty(localData)) {
+            // Chống ghi đè rỗng: local trống thì nạp toàn bộ từ Firebase về
+            needsSchemaUpgradePush = hasLegacyArraySchema(remoteRaw);
+            merged = normalizeAppData(remoteRaw);
+            merged.settings.firebaseUrl = localData.settings.firebaseUrl || merged.settings.firebaseUrl;
+            merged.settings.rootBranch = localData.settings.rootBranch || merged.settings.rootBranch;
           } else {
             needsSchemaUpgradePush = hasLegacyArraySchema(remoteRaw);
             merged = mergeAppData(localData, remoteRaw, queue);
           }
         } else {
           merged = normalizeAppData(localData);
-          if (!silent || forceRemote) {
+          if (!isAppDataEmpty(merged) && (!silent || forceRemote)) {
             needsSchemaUpgradePush = true;
           }
         }
@@ -1031,7 +1109,9 @@
         }
         return true;
       } catch (e) {
-        this.setStatus('offline', e.message);
+        console.error('[LockInSync] pullAndMerge error:', e, endpoint);
+        const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+        this.setStatus(isOffline ? 'offline' : 'error', isOffline ? 'Thiết bị đang mất kết nối Internet' : `Lỗi kết nối Firebase: ${e.message}`);
         return false;
       } finally {
         this.isSyncing = false;

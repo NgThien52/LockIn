@@ -118,6 +118,15 @@ header {
   background: var(--amber);
   box-shadow: 0 0 6px var(--amber);
 }
+.sync-pill.error {
+  border-color: rgba(239, 68, 68, 0.55);
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+}
+.sync-pill.error .sync-dot {
+  background: var(--red);
+  box-shadow: 0 0 6px var(--red);
+}
 .sync-pill.local {
   border-color: var(--border);
   background: var(--surface-2);

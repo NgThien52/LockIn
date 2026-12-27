@@ -299,10 +299,10 @@
         <input type="url" class="forge-input" id="cfgFirebaseUrl" placeholder="https://ntt-store-44e54-default-rtdb.asia-southeast1.firebasedatabase.app" onchange="saveFirebaseConfig(true)" onkeypress="if(event.key==='Enter') saveFirebaseConfig(false)"/>
       </div>
       <div class="form-group">
-        <label>Mã bảo mật cá nhân</label>
+        <label>Tên nhánh dữ liệu gốc (Root Branch)</label>
         <div class="secret-input-wrap">
-          <input type="password" class="forge-input" id="cfgUserKey" placeholder="ngthien52" autocomplete="off" onchange="saveFirebaseConfig(true)" onkeypress="if(event.key==='Enter') saveFirebaseConfig(false)"/>
-          <button type="button" class="secret-toggle-btn" id="toggleUserKeyBtn" onclick="toggleUserKeyVisibility()" aria-label="Hiện hoặc ẩn mã bảo mật" title="Hiện / Ẩn mã bảo mật">
+          <input type="text" class="forge-input" id="cfgRootBranch" placeholder="trinh theo dõi kỷ luật" autocomplete="off" onchange="saveFirebaseConfig(true)" onkeypress="if(event.key==='Enter') saveFirebaseConfig(false)"/>
+          <button type="button" class="secret-toggle-btn" id="toggleUserKeyBtn" onclick="toggleUserKeyVisibility()" aria-label="Hiện hoặc ẩn tên nhánh" title="Hiện / Ẩn tên nhánh">
             <svg class="ico" id="userKeyEyeIcon" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
           </button>
         </div>

@@ -302,9 +302,13 @@ function renderSyncStatusUI(status, detail, lastSuccessAt) {
     fullText = 'Đang đồng bộ...';
     titleText = 'Đang tự động gửi/nhận dữ liệu với đám mây';
   } else if (status === 'offline') {
-    shortText = 'Ngoại tuyến — Lưu tạm';
-    fullText = 'Ngoại tuyến — Đang lưu tạm trên máy';
-    titleText = `Ngoại tuyến — Đang lưu tạm trên máy${detail ? ' (' + detail + ')' : ''}. Tự động đẩy lên khi có mạng.`;
+    shortText = 'Mất kết nối mạng';
+    fullText = detail || 'Thiết bị đang mất kết nối Internet';
+    titleText = fullText;
+  } else if (status === 'error') {
+    shortText = 'Lỗi kết nối Firebase';
+    fullText = detail || 'Lỗi kết nối Firebase';
+    titleText = fullText;
   }
 
   if (pill && label) {
@@ -1578,8 +1582,9 @@ function renderWorkoutTab() {
 function loadSettingsUI() {
   const s = appData.settings || {};
   document.getElementById('cfgResetHour').value = s.resetHour ?? 5;
-  document.getElementById('cfgFirebaseUrl').value = s.firebaseUrl || '';
-  document.getElementById('cfgUserKey').value = s.userKey || 'ngthien52';
+  document.getElementById('cfgFirebaseUrl').value = s.firebaseUrl || 'https://ntt-store-44e54-default-rtdb.asia-southeast1.firebasedatabase.app';
+  const branchEl = document.getElementById('cfgRootBranch');
+  if (branchEl) branchEl.value = s.rootBranch || 'trinh theo dõi kỷ luật';
   renderSyncMetaInfo();
 }
 
@@ -1595,7 +1600,7 @@ function saveSettings() {
 }
 
 function toggleUserKeyVisibility() {
-  const inp = document.getElementById('cfgUserKey');
+  const inp = document.getElementById('cfgRootBranch');
   const icon = document.getElementById('userKeyEyeIcon');
   if (!inp) return;
   const isHidden = inp.type === 'password';
@@ -1609,10 +1614,10 @@ function toggleUserKeyVisibility() {
 
 async function saveFirebaseConfig(silent = false) {
   let url = document.getElementById('cfgFirebaseUrl').value.trim().replace(/\/+$/, '');
-  const userKey = document.getElementById('cfgUserKey').value.trim() || 'ngthien52';
+  const branch = (document.getElementById('cfgRootBranch')?.value || '').trim().replace(/^\/+|\/+$/g, '') || 'trinh theo dõi kỷ luật';
 
   appData.settings.firebaseUrl = url;
-  appData.settings.userKey = userKey;
+  appData.settings.rootBranch = branch;
   appData.settings.updatedAt = Date.now();
   LockInSync.saveLocalOnly(appData, false);
 
@@ -1631,7 +1636,7 @@ async function saveFirebaseConfig(silent = false) {
     renderAll();
     if (!silent) alert('Đã lưu cấu hình và kích hoạt đồng bộ tự động hai chiều!');
   } else if (!silent) {
-    alert('Không thể kết nối tới Firebase. Hãy kiểm tra lại URL hoặc kết nối mạng.');
+    alert('Không thể kết nối tới Firebase. Hãy kiểm tra lại URL, tên nhánh hoặc kết nối mạng.');
   }
 }
 
