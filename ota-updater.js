@@ -8,7 +8,7 @@
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '1.5.0';
+  const APP_VERSION = '1.5.1';
   const GITHUB_API_LATEST = 'https://api.github.com/repos/NgThien52/LockIn/releases/latest';
   const LATEST_OTA_ZIP_URL = 'https://github.com/NgThien52/LockIn/releases/latest/download/ota-bundle.zip';
   const LATEST_WEB_ZIP_URL = 'https://github.com/NgThien52/LockIn/releases/latest/download/web-bundle.zip';

@@ -7,7 +7,7 @@
   <title>Lock In - Phát Triển Bản Thân</title>
   <link rel="icon" type="image/png" href="./logo.png" />
   <link rel="apple-touch-icon" href="./logo.png" />
-  <link rel="stylesheet" href="./style.css?v=1.5.0" />
+  <link rel="stylesheet" href="./style.css?v=1.5.1" />
 </head>
 <body>
 
@@ -432,10 +432,10 @@
       <div class="ota-version-row">
         <div>
           <div style="font-size:0.8rem; font-weight:800; color:var(--text);">
-            Phiên bản ứng dụng: <span id="otaVersionLabel" style="color:var(--fire-bright);">v1.5.0</span>
+            Phiên bản ứng dụng: <span id="otaVersionLabel" style="color:var(--fire-bright);">v1.5.1</span>
           </div>
           <div id="otaStatusLabel" style="font-size:0.72rem; color:var(--muted); margin-top:3px;">
-            Đang dùng bản v1.5.0
+            Đang dùng bản v1.5.1
           </div>
         </div>
         <button type="button" class="filter-chip active" id="checkOtaBtn" style="padding:8px 12px;" onclick="LockInOTA.checkForUpdates(true)">
@@ -466,6 +466,7 @@
       <input type="text" class="forge-input" style="margin-bottom:0; padding:8px 10px; font-size:0.78rem;" id="woModalNewExInput" placeholder="+ Thêm tên bài tập mới vào nhóm Ngực..." onkeydown="if(event.key==='Enter'){ event.preventDefault(); addCatalogExerciseFromModal(); }"/>
       <button type="button" class="filter-chip active" style="border-radius:10px; padding:0 14px; font-size:0.75rem;" onclick="addCatalogExerciseFromModal()">Thêm</button>
     </div>
+    <div id="woModalFeedback" style="display:none; font-size:0.74rem; color:var(--fire-bright); margin-top:6px;"></div>
   </div>
 </div>
 
@@ -506,9 +507,9 @@
 </nav>
 
 <script src="./quotes.js"></script>
-<script src="./sync.js?v=1.5.0"></script>
-<script src="./notifications.js?v=1.5.0"></script>
-<script src="./ota-updater.js?v=1.5.0"></script>
-<script src="./app.js?v=1.5.0"></script>
+<script src="./sync.js?v=1.5.1"></script>
+<script src="./notifications.js?v=1.5.1"></script>
+<script src="./ota-updater.js?v=1.5.1"></script>
+<script src="./app.js?v=1.5.1"></script>
 </body>
 </html>
