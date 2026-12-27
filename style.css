@@ -61,7 +61,7 @@ body {
 .ico-sm { width: 14px; height: 14px; }
 .ico-lg { width: 20px; height: 20px; }
 
-.container { max-width: 540px; margin: 0 auto; padding: 14px; }
+.container { max-width: 540px; margin: 0 auto; padding: 14px; overflow-x: hidden; }
 
 header {
   display: flex; justify-content: space-between; align-items: center; gap: 6px;
@@ -573,6 +573,9 @@ header {
   padding-top: 10px;
   border-top: 1px solid var(--border);
 }
+.sync-advanced[open] .sync-advanced-body {
+  animation: itemSlideIn 240ms var(--ease-spring) both;
+}
 
 .nav-bar {
   position: fixed; bottom: 0; left: 0; right: 0;
@@ -714,12 +717,24 @@ header {
 .tab-pane { display: none; }
 .tab-pane.active {
   display: block;
-  animation: tabEnter var(--dur-tab) var(--ease-spring);
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+}
+.tab-pane.tab-enter-from-right {
+  animation: tabSlideFromRight 280ms var(--ease-spring) both;
+}
+.tab-pane.tab-enter-from-left {
+  animation: tabSlideFromLeft 280ms var(--ease-spring) both;
 }
 
-@keyframes tabEnter {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: translateY(0); }
+@keyframes tabSlideFromRight {
+  from { opacity: 0; transform: translate3d(24px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes tabSlideFromLeft {
+  from { opacity: 0; transform: translate3d(-24px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 @keyframes checkPop {

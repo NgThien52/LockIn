@@ -2113,22 +2113,61 @@ function restoreJSON(e) {
   reader.readAsText(file);
 }
 
+const TAB_ORDER = ['home', 'habits', 'workout', 'stats', 'settings'];
+const tabNavState = {
+  currentTabIndex: 0,
+  scrollPositions: { home: 0, habits: 0, workout: 0, stats: 0, settings: 0 }
+};
+
 function switchTab(tabName, btn) {
-  document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+  const newIndex = TAB_ORDER.indexOf(tabName);
+  const oldIndex = tabNavState.currentTabIndex;
+  if (newIndex < 0) return;
+
+  const pane = document.getElementById('tab-' + tabName);
+  if (!pane) return;
+
+  // Nếu bấm lại đúng thẻ đang mở -> bỏ qua để tránh nháy màn hình
+  if (newIndex === oldIndex && pane.classList.contains('active')) {
+    return;
+  }
+
+  // Lưu lại vị trí cuộn của thẻ cũ trước khi rời đi
+  const oldTabName = TAB_ORDER[oldIndex];
+  if (oldTabName) {
+    tabNavState.scrollPositions[oldTabName] = window.scrollY || document.documentElement.scrollTop || 0;
+  }
+
+  // Cập nhật thanh điều hướng đáy & thanh chỉ báo trượt
   const navBtns = Array.from(document.querySelectorAll('.nav-btn'));
   navBtns.forEach(b => b.classList.remove('active'));
-  const pane = document.getElementById('tab-' + tabName);
-  if (pane) pane.classList.add('active');
   const activeBtn = btn || document.querySelector(`.nav-btn[data-tab="${tabName}"]`);
   if (activeBtn) {
     activeBtn.classList.add('active');
-    const idx = navBtns.indexOf(activeBtn);
     const ind = document.getElementById('navIndicator');
-    if (ind && idx >= 0) {
-      ind.style.transform = `translateX(${idx * 100}%)`;
+    if (ind) {
+      ind.style.transform = `translateX(${newIndex * 100}%)`;
     }
   }
+
+  // Xóa trạng thái và lớp animation cũ trên mọi thẻ
+  document.querySelectorAll('.tab-pane').forEach(p => {
+    p.classList.remove('active', 'tab-enter-from-right', 'tab-enter-from-left');
+  });
+
+  // Hiện thẻ mới và cập nhật DOM trước khi chạy animation
+  pane.classList.add('active');
+  tabNavState.currentTabIndex = newIndex;
   renderAll();
+
+  // Ép trình duyệt nhận frame khởi đầu rồi mới kích hoạt lướt có hướng qua requestAnimationFrame
+  const directionClass = newIndex > oldIndex ? 'tab-enter-from-right' : 'tab-enter-from-left';
+  void pane.offsetWidth;
+  requestAnimationFrame(() => {
+    pane.classList.add(directionClass);
+    const savedY = tabNavState.scrollPositions[tabName] || 0;
+    window.scrollTo(0, savedY);
+  });
 }
 
 function restoreActiveWoTimer() {
