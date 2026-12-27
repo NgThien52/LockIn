@@ -1,0 +1,1565 @@
+/* ==========================================================================
+   LockIn — Logic nghiệp vụ, quản lý trạng thái, tính toán & giao diện (app.js)
+   ========================================================================== */
+
+const WO_TIMER_PERSIST_KEY = 'lockin_wo_timer_v1';
+
+const ICON_CHECK = '<svg class="ico ico-sm" viewBox="0 0 24 24" style="stroke-width:3;"><polyline points="20 6 9 17 4 12"/></svg>';
+const ICON_X = '<svg class="ico ico-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+
+const DOW_LIST = [
+  { key: '1', label: 'T2' },
+  { key: '2', label: 'T3' },
+  { key: '3', label: 'T4' },
+  { key: '4', label: 'T5' },
+  { key: '5', label: 'T6' },
+  { key: '6', label: 'T7' },
+  { key: '0', label: 'CN' }
+];
+
+let appData = LockInSync.createEmptyAppData();
+
+let selectedBioKey = null;
+let viewYear = null;
+let viewMonth = null;
+let selectedWoDow = String(new Date().getDay());
+
+function escapeHTML(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function escapeJsArg(str) {
+  return String(str ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/"/g, '&quot;');
+}
+
+function getBioDateKey(dateObj = new Date()) {
+  const resetH = Number(appData.settings?.resetHour) || 5;
+  const shifted = new Date(dateObj.getTime() - resetH * 3600 * 1000);
+  return `${shifted.getFullYear()}-${String(shifted.getMonth() + 1).padStart(2, '0')}-${String(shifted.getDate()).padStart(2, '0')}`;
+}
+
+function formatKey(y, mZeroIndexed, d) {
+  return `${y}-${String(mZeroIndexed + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+function shiftBioKey(bioKey, deltaDays) {
+  const [y, m, d] = bioKey.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + deltaDays);
+  return formatKey(dt.getFullYear(), dt.getMonth(), dt.getDate());
+}
+
+function ensureDayRecord(bioKey) {
+  if (!appData.days || typeof appData.days !== 'object') appData.days = {};
+  if (!appData.days[bioKey] || typeof appData.days[bioKey] !== 'object') {
+    appData.days[bioKey] = { goals: {}, sessions: {} };
+  }
+  const day = appData.days[bioKey];
+  if (!day.goals || typeof day.goals !== 'object' || Array.isArray(day.goals)) day.goals = {};
+  if (!day.sessions || typeof day.sessions !== 'object' || Array.isArray(day.sessions)) day.sessions = {};
+  return day;
+}
+
+function getActiveGoalsForDay(bioKey) {
+  const rec = appData.days?.[bioKey];
+  if (!rec || !rec.goals || typeof rec.goals !== 'object') return [];
+  return Object.values(rec.goals)
+    .filter(g => g && !g.deleted)
+    .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
+}
+
+function getActiveSessionsForDay(bioKey) {
+  const rec = appData.days?.[bioKey];
+  if (!rec || !rec.sessions || typeof rec.sessions !== 'object') return [];
+  return Object.values(rec.sessions)
+    .filter(s => s && !s.deleted)
+    .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+}
+
+function getActiveMilestones() {
+  if (!appData.milestones || typeof appData.milestones !== 'object') return [];
+  return Object.values(appData.milestones)
+    .filter(m => m && !m.deleted)
+    .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+}
+
+function getActiveSteps(ms) {
+  if (!ms || !ms.steps || typeof ms.steps !== 'object') return [];
+  return Object.values(ms.steps)
+    .filter(st => st && !st.deleted)
+    .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
+}
+
+function getActiveWorkoutHistory() {
+  const histMap = appData.workoutV2?.history;
+  if (!histMap || typeof histMap !== 'object') return [];
+  return Object.values(histMap)
+    .filter(h => h && !h.deleted)
+    .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+}
+
+function isDayHitStandard(bioKey) {
+  const goals = getActiveGoalsForDay(bioKey);
+  if (goals.length === 0) return false;
+  return goals.every(g => g.done);
+}
+
+function calculateCoreStreak() {
+  let streak = 0;
+  let checkKey = getBioDateKey();
+  if (isDayHitStandard(checkKey)) streak++;
+  checkKey = shiftBioKey(checkKey, -1);
+  while (isDayHitStandard(checkKey)) {
+    streak++;
+    checkKey = shiftBioKey(checkKey, -1);
+  }
+  return streak;
+}
+
+function selectDate(bioKey) {
+  selectedBioKey = bioKey;
+  const [y, m] = bioKey.split('-').map(Number);
+  viewYear = y;
+  viewMonth = m - 1;
+  renderAll();
+}
+
+function changeMonth(delta) {
+  viewMonth += delta;
+  if (viewMonth > 11) { viewMonth = 0; viewYear++; }
+  else if (viewMonth < 0) { viewMonth = 11; viewYear--; }
+  renderAll();
+}
+
+function jumpToToday() {
+  selectDate(getBioDateKey());
+}
+
+/* ==================== CHỈ BÁO TRẠNG THÁI ĐỒNG BỘ ==================== */
+function formatSyncTimeLabel(ts) {
+  if (!ts) return '';
+  const diff = Date.now() - ts;
+  if (diff < 60000) return 'Vừa xong';
+  const dt = new Date(ts);
+  return `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+}
+
+function renderSyncStatusUI(status, detail, lastSuccessAt) {
+  const pill = document.getElementById('syncBadge');
+  const label = document.getElementById('syncLabel');
+  const settingsPill = document.getElementById('settingsSyncBadge');
+  const settingsLabel = document.getElementById('settingsSyncLabel');
+
+  let shortText = 'Lưu trên máy';
+  let fullText = 'Lưu trên máy';
+  let titleText = 'Chưa cấu hình Firebase URL — Dữ liệu đang lưu cục bộ trên thiết bị';
+
+  if (status === 'synced') {
+    const timeTag = formatSyncTimeLabel(lastSuccessAt || LockInSync.lastSuccessAt || appData?.meta?.lastSyncedAt);
+    shortText = timeTag ? `Đã đồng bộ • ${timeTag}` : 'Đã đồng bộ tự động';
+    fullText = timeTag ? `Đã đồng bộ tự động (${timeTag})` : 'Đã đồng bộ tự động';
+    titleText = 'Dữ liệu đã đồng bộ tự động hai chiều với Firebase Realtime Database';
+  } else if (status === 'syncing') {
+    shortText = 'Đang đồng bộ...';
+    fullText = 'Đang đồng bộ...';
+    titleText = 'Đang tự động gửi/nhận dữ liệu với đám mây';
+  } else if (status === 'offline') {
+    shortText = 'Ngoại tuyến — Lưu tạm';
+    fullText = 'Ngoại tuyến — Đang lưu tạm trên máy';
+    titleText = `Ngoại tuyến — Đang lưu tạm trên máy${detail ? ' (' + detail + ')' : ''}. Tự động đẩy lên khi có mạng.`;
+  }
+
+  if (pill && label) {
+    pill.className = `sync-pill ${status}`;
+    label.textContent = shortText;
+    pill.title = titleText;
+  }
+  if (settingsPill && settingsLabel) {
+    settingsPill.className = `sync-pill ${status}`;
+    settingsLabel.textContent = fullText;
+    settingsPill.title = titleText;
+  }
+
+  renderSyncMetaInfo();
+}
+
+function renderSyncMetaInfo() {
+  const box = document.getElementById('syncMetaInfo');
+  if (!box) return;
+  const meta = appData.meta || {};
+  const isApk = LockInSync.DEVICE_ID.startsWith('apk_');
+  const deviceLabel = isApk ? `Ứng dụng Android (${LockInSync.DEVICE_ID})` : `Trình duyệt Web (${LockInSync.DEVICE_ID})`;
+  const lastRollover = meta.lastRolloverDate || 'Chưa chạy';
+  const lastSyncStr = meta.lastSyncedAt
+    ? new Date(meta.lastSyncedAt).toLocaleString('vi-VN')
+    : 'Chưa đồng bộ';
+  const modBy = String(meta.lastModifiedBy || '');
+  const lastBy = modBy.startsWith('apk_') || modBy === 'android_apk'
+    ? 'Điện thoại (Android APK)'
+    : (modBy.startsWith('web_') || modBy === 'web_pc' ? 'Máy tính / Web' : 'Chưa rõ');
+
+  box.innerHTML = `
+    <div>Thiết bị hiện tại: <strong>${escapeHTML(deviceLabel)}</strong></div>
+    <div>Cập nhật gần nhất bởi: <strong>${escapeHTML(lastBy)}</strong> (${escapeHTML(lastSyncStr)})</div>
+    <div>Ngày đã dời việc tự động: <strong>${escapeHTML(lastRollover)}</strong></div>
+  `;
+}
+
+function manualSyncClick() {
+  if (LockInSync.hasFirebaseConfig()) {
+    LockInSync.pullAndMerge({ silent: false }).then(async (ok) => {
+      if (ok) {
+        await LockInSync.runSafeAutoRollover(getBioDateKey());
+        renderAll();
+      }
+    });
+  } else {
+    switchTab('settings', document.querySelectorAll('.nav-btn')[3]);
+  }
+}
+
+/* ==================== CÂU NÓI ĐỘNG LỰC MỖI NGÀY ==================== */
+function renderDailyQuote() {
+  const box = document.getElementById('dailyQuoteBox');
+  if (!box) return;
+
+  const pool = (typeof DAILY_QUOTES !== 'undefined' && Array.isArray(DAILY_QUOTES) && DAILY_QUOTES.length > 0)
+    ? DAILY_QUOTES
+    : [{ t: 'Kỷ luật là chọn thứ mình muốn nhất thay vì thứ mình muốn ngay lúc này.', a: 'Abraham Lincoln' }];
+
+  const todayKey = getBioDateKey();
+  const [y, m, d] = todayKey.split('-').map(Number);
+
+  const epochDays = Math.floor(Date.UTC(y, m - 1, d) / 86400000) - Math.floor(Date.UTC(2026, 0, 1) / 86400000);
+  const idx = (((epochDays * 7919) % pool.length) + pool.length) % pool.length;
+
+  const q = pool[idx] || pool[0];
+  box.innerHTML = `
+    <div class="daily-quote-tag">
+      <svg class="ico ico-sm" viewBox="0 0 24 24" style="width:12px;height:12px;"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+      <span>Tư duy hôm nay</span>
+    </div>
+    <div class="daily-quote-text">“${escapeHTML(q.t)}”</div>
+    <span class="daily-quote-author">— ${escapeHTML(q.a)}</span>
+  `;
+}
+
+/* ==================== VIỆC NGẮN HẠN TRONG NGÀY (XÓA MỀM + PATCH TỪNG ID) ==================== */
+function addCoreGoal() {
+  const input = document.getElementById('newCoreInput');
+  const text = input.value.trim();
+  if (!text) return;
+
+  const activeKey = selectedBioKey || getBioDateKey();
+  const day = ensureDayRecord(activeKey);
+  const now = Date.now();
+  const id = LockInSync.generateId('task');
+  const task = {
+    id,
+    text,
+    done: false,
+    targetDate: activeKey,
+    createdAt: now,
+    updatedAt: now,
+    deleted: false
+  };
+
+  day.goals[id] = task;
+  input.value = '';
+  renderAll();
+  LockInSync.patchChanges({
+    [`days/${activeKey}/goals/${id}`]: task
+  });
+}
+
+function toggleCoreGoal(id) {
+  const activeKey = selectedBioKey || getBioDateKey();
+  const day = ensureDayRecord(activeKey);
+  const g = day.goals[id];
+  if (!g || g.deleted) return;
+
+  g.done = !g.done;
+  g.updatedAt = Date.now();
+  renderAll();
+  LockInSync.patchChanges({
+    [`days/${activeKey}/goals/${id}`]: g
+  });
+}
+
+function deleteCoreGoal(id) {
+  const activeKey = selectedBioKey || getBioDateKey();
+  const day = ensureDayRecord(activeKey);
+  const g = day.goals[id];
+  if (!g) return;
+
+  // Xóa mềm (Tombstone): không xóa cứng để thiết bị khác không bao giờ hồi sinh bản cũ
+  const now = Date.now();
+  g.deleted = true;
+  g.deletedAt = now;
+  g.updatedAt = now;
+
+  renderAll();
+  LockInSync.patchChanges({
+    [`days/${activeKey}/goals/${id}`]: g
+  });
+}
+
+/* ==================== MỤC TIÊU DÀI HẠN & ĐẾM NGƯỢC DEADLINE ==================== */
+function addMilestone() {
+  const input = document.getElementById('newMilestoneTitle');
+  const dlInput = document.getElementById('newMilestoneDeadline');
+  const title = input.value.trim();
+  if (!title) return;
+
+  if (!appData.milestones || typeof appData.milestones !== 'object') {
+    appData.milestones = {};
+  }
+
+  const now = Date.now();
+  const id = LockInSync.generateId('goal');
+  const ms = {
+    id,
+    title,
+    deadline: dlInput ? (dlInput.value || '') : '',
+    steps: {},
+    createdAt: now,
+    updatedAt: now,
+    deleted: false
+  };
+
+  appData.milestones[id] = ms;
+  input.value = '';
+  if (dlInput) dlInput.value = '';
+
+  renderMilestonesAndStats();
+  LockInSync.patchChanges({
+    [`milestones/${id}`]: ms
+  });
+}
+
+function editMilestoneDeadline(msId) {
+  const ms = appData.milestones?.[msId];
+  if (!ms || ms.deleted) return;
+  const val = prompt('Nhập ngày hạn chót mới theo định dạng YYYY-MM-DD (để trống để xóa hạn):', ms.deadline || '');
+  if (val === null) return;
+  const trimmed = val.trim();
+  if (trimmed && !/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return alert('Định dạng ngày chưa đúng! Hãy nhập dạng YYYY-MM-DD (VD: 2027-05-15).');
+  }
+  const now = Date.now();
+  ms.deadline = trimmed;
+  ms.updatedAt = now;
+  renderMilestonesAndStats();
+  LockInSync.patchChanges({
+    [`milestones/${msId}/deadline`]: trimmed,
+    [`milestones/${msId}/updatedAt`]: now
+  });
+}
+
+function deleteMilestone(msId) {
+  if (!confirm('Xóa mục tiêu dài hạn này?')) return;
+  const ms = appData.milestones?.[msId];
+  if (!ms) return;
+
+  // Xóa mềm (Tombstone)
+  const now = Date.now();
+  ms.deleted = true;
+  ms.deletedAt = now;
+  ms.updatedAt = now;
+
+  renderMilestonesAndStats();
+  LockInSync.patchChanges({
+    [`milestones/${msId}/deleted`]: true,
+    [`milestones/${msId}/deletedAt`]: now,
+    [`milestones/${msId}/updatedAt`]: now
+  });
+}
+
+function addMilestoneStep(msId) {
+  const inp = document.getElementById(`msStepInput_${msId}`);
+  if (!inp) return;
+  const text = inp.value.trim();
+  if (!text) return;
+
+  const ms = appData.milestones?.[msId];
+  if (!ms || ms.deleted) return;
+  if (!ms.steps || typeof ms.steps !== 'object') ms.steps = {};
+
+  const now = Date.now();
+  const stepId = LockInSync.generateId('step');
+  const step = {
+    id: stepId,
+    text,
+    done: false,
+    createdAt: now,
+    updatedAt: now,
+    deleted: false
+  };
+
+  ms.steps[stepId] = step;
+  ms.updatedAt = now;
+  inp.value = '';
+
+  renderMilestonesAndStats();
+  LockInSync.patchChanges({
+    [`milestones/${msId}/steps/${stepId}`]: step,
+    [`milestones/${msId}/updatedAt`]: now
+  });
+}
+
+function toggleMilestoneStep(msId, stepId) {
+  const ms = appData.milestones?.[msId];
+  const st = ms?.steps?.[stepId];
+  if (!st || st.deleted) return;
+
+  const now = Date.now();
+  st.done = !st.done;
+  st.updatedAt = now;
+  ms.updatedAt = now;
+
+  renderMilestonesAndStats();
+  LockInSync.patchChanges({
+    [`milestones/${msId}/steps/${stepId}`]: st,
+    [`milestones/${msId}/updatedAt`]: now
+  });
+}
+
+function deleteMilestoneStep(msId, stepId) {
+  const ms = appData.milestones?.[msId];
+  const st = ms?.steps?.[stepId];
+  if (!st) return;
+
+  const now = Date.now();
+  st.deleted = true;
+  st.deletedAt = now;
+  st.updatedAt = now;
+  ms.updatedAt = now;
+
+  renderMilestonesAndStats();
+  LockInSync.patchChanges({
+    [`milestones/${msId}/steps/${stepId}`]: st,
+    [`milestones/${msId}/updatedAt`]: now
+  });
+}
+
+function getDeadlineBadgeHTML(ms, pct, todayKey) {
+  const steps = getActiveSteps(ms);
+  const safeId = escapeJsArg(ms.id);
+  if (pct === 100 && steps.length > 0) {
+    return `<span class="ms-deadline-pill done-all" onclick="editMilestoneDeadline('${safeId}')">✓ Đã hoàn thành mục tiêu</span>`;
+  }
+  if (!ms.deadline) {
+    return `<span class="ms-deadline-pill" onclick="editMilestoneDeadline('${safeId}')">+ Đặt hạn chót</span>`;
+  }
+  const [ty, tm, td] = todayKey.split('-').map(Number);
+  const [dy, dm, dd] = ms.deadline.split('-').map(Number);
+  const diffDays = Math.round((Date.UTC(dy, dm - 1, dd) - Date.UTC(ty, tm - 1, td)) / 86400000);
+  const dateLabel = `${String(dd).padStart(2, '0')}/${String(dm).padStart(2, '0')}/${dy}`;
+
+  if (diffDays < 0) {
+    return `<span class="ms-deadline-pill urgent" onclick="editMilestoneDeadline('${safeId}')">Quá hạn ${Math.abs(diffDays)} ngày (${dateLabel})</span>`;
+  }
+  if (diffDays === 0) {
+    return `<span class="ms-deadline-pill urgent" onclick="editMilestoneDeadline('${safeId}')">Hạn chót HÔM NAY (${dateLabel})</span>`;
+  }
+  const cls = diffDays <= 7 ? 'urgent' : (diffDays <= 30 ? 'warn' : '');
+  return `<span class="ms-deadline-pill ${cls}" onclick="editMilestoneDeadline('${safeId}')">Còn ${diffDays} ngày • Đích ${dateLabel}</span>`;
+}
+
+function renderMilestonesAndStats() {
+  const todayKey = getBioDateKey();
+  const monthPrefix = todayKey.slice(0, 7);
+  const [y, m] = todayKey.split('-').map(Number);
+  const daysInMonth = new Date(y, m, 0).getDate();
+
+  let monthHitDays = 0;
+  let monthWoCount = 0;
+
+  Object.keys(appData.days || {}).forEach(k => {
+    if (k.startsWith(monthPrefix) && isDayHitStandard(k)) {
+      monthHitDays++;
+    }
+  });
+
+  getActiveWorkoutHistory().forEach(h => {
+    if ((h.dateKey && h.dateKey.startsWith(monthPrefix)) || (h.header && h.header.includes(`/${String(m).padStart(2, '0')}/${y}`))) {
+      monthWoCount++;
+    }
+  });
+
+  const streakEl = document.getElementById('statStreakDays');
+  if (streakEl) {
+    streakEl.textContent = `${calculateCoreStreak()} ngày`;
+    document.getElementById('statMonthHit').textContent = `${monthHitDays}/${daysInMonth}`;
+    document.getElementById('statMonthWo').textContent = `${monthWoCount} buổi`;
+  }
+
+  const container = document.getElementById('milestonesContainer');
+  if (!container) return;
+
+  const activeMilestones = getActiveMilestones();
+
+  if (activeMilestones.length === 0) {
+    container.innerHTML = `<div class="forge-card" style="text-align:center; color:var(--muted); font-size:0.82rem;">Chưa có mục tiêu dài hạn nào. Nhập tên mục tiêu và hạn chót ở trên để bắt đầu!</div>`;
+    return;
+  }
+
+  container.innerHTML = activeMilestones.map(ms => {
+    const steps = getActiveSteps(ms);
+    const total = steps.length;
+    const doneCnt = steps.filter(s => s.done).length;
+    const pct = total > 0 ? Math.round((doneCnt / total) * 100) : 0;
+    const dlBadge = getDeadlineBadgeHTML(ms, pct, todayKey);
+    const safeMsId = escapeJsArg(ms.id);
+
+    return `
+      <div class="ms-card">
+        <div class="ms-header">
+          <div>
+            <div class="ms-title">${escapeHTML(ms.title)}</div>
+            ${dlBadge}
+          </div>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <span class="ms-pct">${doneCnt}/${total} (${pct}%)</span>
+            <button class="filter-chip" style="padding:4px 7px;" onclick="deleteMilestone('${safeMsId}')" title="Xóa mục tiêu">${ICON_X}</button>
+          </div>
+        </div>
+        <div class="ms-track">
+          <div class="ms-fill" style="width:${pct}%;"></div>
+        </div>
+        <div class="ms-steps">
+          ${steps.map(st => {
+            const safeStId = escapeJsArg(st.id);
+            return `
+              <div class="ms-step ${st.done ? 'done' : ''}">
+                <div class="ms-step-left" onclick="toggleMilestoneStep('${safeMsId}', '${safeStId}')">
+                  <div class="ms-box">${st.done ? ICON_CHECK : ''}</div>
+                  <span>${escapeHTML(st.text)}</span>
+                </div>
+                <button style="background:none; border:none; color:var(--muted); cursor:pointer; padding:2px;" onclick="deleteMilestoneStep('${safeMsId}', '${safeStId}')">${ICON_X}</button>
+              </div>
+            `;
+          }).join('')}
+        </div>
+        <div style="display:flex; gap:6px; margin-top:10px;">
+          <input type="text" class="forge-input" style="margin-bottom:0; padding:7px 10px; font-size:0.78rem;" id="msStepInput_${escapeHTML(ms.id)}" placeholder="Thêm chặng nhỏ tiếp theo..." onkeypress="if(event.key==='Enter') addMilestoneStep('${safeMsId}')"/>
+          <button class="filter-chip active" style="border-radius:10px; padding:0 12px;" onclick="addMilestoneStep('${safeMsId}')">+</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+/* ==================== CALENDAR & HOME RENDER ==================== */
+function renderMonthCalendar(todayKey) {
+  const [tY, tM] = todayKey.split('-').map(Number);
+  if (viewYear === null || viewMonth === null) {
+    viewYear = tY;
+    viewMonth = tM - 1;
+  }
+
+  document.getElementById('calMonthLabel').textContent = `Tháng ${viewMonth + 1} / ${viewYear}`;
+  const isViewingToday = (selectedBioKey === todayKey && viewYear === tY && viewMonth === tM - 1);
+  document.getElementById('backTodayBtn').style.display = isViewingToday ? 'none' : 'inline-flex';
+
+  const firstDayJS = new Date(viewYear, viewMonth, 1).getDay();
+  const startOffset = (firstDayJS + 6) % 7;
+  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+  const prevMonthLastDay = new Date(viewYear, viewMonth, 0).getDate();
+
+  const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
+  let html = '';
+
+  for (let i = 0; i < totalCells; i++) {
+    let cellYear = viewYear;
+    let cellMonth = viewMonth;
+    let cellDay = 1;
+    let isOtherMonth = false;
+
+    if (i < startOffset) {
+      isOtherMonth = true;
+      cellDay = prevMonthLastDay - startOffset + i + 1;
+      cellMonth = viewMonth - 1;
+      if (cellMonth < 0) { cellMonth = 11; cellYear--; }
+    } else if (i >= startOffset + daysInMonth) {
+      isOtherMonth = true;
+      cellDay = i - (startOffset + daysInMonth) + 1;
+      cellMonth = viewMonth + 1;
+      if (cellMonth > 11) { cellMonth = 0; cellYear++; }
+    } else {
+      cellDay = i - startOffset + 1;
+    }
+
+    const key = formatKey(cellYear, cellMonth, cellDay);
+    const activeGoals = getActiveGoalsForDay(key);
+    const hasItem = activeGoals.length > 0;
+    const hitStd = hasItem && activeGoals.every(g => g.done);
+    const isSelected = key === selectedBioKey;
+    const isRealToday = key === todayKey;
+
+    html += `
+      <div class="m-cell ${isOtherMonth ? 'other-month' : ''} ${isSelected ? 'selected' : ''} ${isRealToday ? 'is-today' : ''} ${hitStd ? 'hit-standard' : (hasItem ? 'has-item' : '')}" onclick="selectDate('${key}')">
+        <span class="m-num">${cellDay}</span>
+        <span class="m-dot"></span>
+      </div>
+    `;
+  }
+
+  document.getElementById('monthGrid').innerHTML = html;
+}
+
+function renderAll() {
+  const todayKey = getBioDateKey();
+  if (!selectedBioKey) selectedBioKey = todayKey;
+  const isToday = selectedBioKey === todayKey;
+
+  renderDailyQuote();
+  renderMonthCalendar(todayKey);
+
+  const viewGoals = getActiveGoalsForDay(selectedBioKey);
+  const todayGoals = getActiveGoalsForDay(todayKey);
+  const [, selM, selD] = selectedBioKey.split('-');
+
+  const todayCoreDone = todayGoals.filter(g => g.done).length;
+  const todayCoreTotal = todayGoals.length;
+  document.getElementById('headerCoreBadge').textContent = `${todayCoreDone}/${todayCoreTotal} xong`;
+
+  document.getElementById('coreSectionTitle').textContent = isToday
+    ? 'Việc cần làm hôm nay'
+    : `Việc cần làm ngày ${selD}/${selM}`;
+  const coreDone = viewGoals.filter(g => g.done).length;
+  document.getElementById('coreCountBadge').textContent = `${coreDone} / ${viewGoals.length} Xong`;
+
+  document.getElementById('coreGoalList').innerHTML = viewGoals.length === 0
+    ? `<div class="forge-card" style="text-align:center; color:var(--muted); font-size:0.82rem;">Chưa có việc cần làm nào cho ngày ${selD}/${selM}.</div>`
+    : viewGoals.map(g => {
+      const safeId = escapeJsArg(g.id);
+      return `
+        <div class="goal-item ${g.done ? 'done' : ''}">
+          <div class="goal-left" onclick="toggleCoreGoal('${safeId}')">
+            <div class="goal-ring">${g.done ? ICON_CHECK : ''}</div>
+            <span class="goal-text" style="font-weight:700; font-size:0.9rem;">${escapeHTML(g.text)}</span>
+          </div>
+          <button class="filter-chip" style="padding:6px 8px;" onclick="deleteCoreGoal('${safeId}')" aria-label="Xóa việc">${ICON_X}</button>
+        </div>
+      `;
+    }).join('');
+
+  renderWorkoutTab();
+  renderMilestonesAndStats();
+  renderSyncMetaInfo();
+}
+
+/* ==================== WORKOUT TAB ==================== */
+let woTimerState = {
+  baseElapsedSec: 0,
+  startedAt: null,
+  elapsedSec: 0,
+  running: false,
+  intervalId: null
+};
+
+function persistWoTimer() {
+  localStorage.setItem(WO_TIMER_PERSIST_KEY, JSON.stringify({
+    baseElapsedSec: woTimerState.baseElapsedSec || 0,
+    startedAt: woTimerState.startedAt || null,
+    running: woTimerState.running
+  }));
+}
+
+function syncWoTimerClock() {
+  const extra = (woTimerState.running && woTimerState.startedAt)
+    ? Math.max(0, Math.floor((Date.now() - woTimerState.startedAt) / 1000))
+    : 0;
+  woTimerState.elapsedSec = (woTimerState.baseElapsedSec || 0) + extra;
+  updateWoTimerUI();
+}
+
+function updateWoTimerUI() {
+  const disp = document.getElementById('woTimerDisplay');
+  if (!disp) return;
+  const sec = woTimerState.elapsedSec || 0;
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  disp.textContent = h > 0
+    ? `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+    : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+
+  const btn = document.getElementById('woStartPauseBtn');
+  if (btn) btn.textContent = woTimerState.running ? 'Tạm dừng' : 'Bắt đầu';
+
+  const todaySessions = getActiveSessionsForDay(getBioDateKey());
+  const woMin = todaySessions
+    .filter(item => item.category === 'Tập luyện')
+    .reduce((sum, item) => sum + (Number(item.minutes) || 0), 0);
+  const totalEl = document.getElementById('woTodayTotalLabel');
+  if (totalEl) totalEl.textContent = `${Math.round(woMin)}p`;
+}
+
+function toggleWoTimer() {
+  if (woTimerState.running) {
+    syncWoTimerClock();
+    clearInterval(woTimerState.intervalId);
+    woTimerState.baseElapsedSec = woTimerState.elapsedSec;
+    woTimerState.startedAt = null;
+    woTimerState.running = false;
+  } else {
+    woTimerState.baseElapsedSec = woTimerState.elapsedSec || 0;
+    woTimerState.startedAt = Date.now();
+    woTimerState.running = true;
+    woTimerState.intervalId = setInterval(syncWoTimerClock, 500);
+  }
+  persistWoTimer();
+  updateWoTimerUI();
+}
+
+function saveWoTimerSession() {
+  if (woTimerState.running && woTimerState.startedAt) {
+    syncWoTimerClock();
+  }
+  clearInterval(woTimerState.intervalId);
+  woTimerState.running = false;
+
+  const workedMinutes = Math.round((woTimerState.elapsedSec / 60) * 10) / 10;
+  if (workedMinutes < 1) {
+    woTimerState.baseElapsedSec = 0;
+    woTimerState.startedAt = null;
+    woTimerState.elapsedSec = 0;
+    persistWoTimer();
+    updateWoTimerUI();
+    return alert('Thời gian tập cần tối thiểu 1 phút để lưu!');
+  }
+
+  const bioKey = getBioDateKey();
+  const day = ensureDayRecord(bioKey);
+  const dayGroups = appData.workoutV2?.days?.[selectedWoDow] || [];
+  const planName = dayGroups.length > 0
+    ? dayGroups.map(g => g.muscle).join(' - ')
+    : 'Buổi tập luyện';
+
+  const now = Date.now();
+  const id = LockInSync.generateId('sess');
+  const session = {
+    id,
+    category: 'Tập luyện',
+    minutes: workedMinutes,
+    note: planName,
+    timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
+    createdAt: now,
+    updatedAt: now,
+    deleted: false
+  };
+
+  day.sessions[id] = session;
+
+  woTimerState.baseElapsedSec = 0;
+  woTimerState.startedAt = null;
+  woTimerState.elapsedSec = 0;
+  persistWoTimer();
+  updateWoTimerUI();
+  LockInSync.patchChanges({
+    [`days/${bioKey}/sessions/${id}`]: session
+  });
+  alert(`Đã lưu ${workedMinutes} phút tập luyện (${planName})!`);
+}
+
+function ensureWorkoutData() {
+  if (!appData.workoutV2 || !appData.workoutV2.days) {
+    appData.workoutV2 = {
+      days: { '1': [], '2': [], '3': [], '4': [], '5': [], '6': [], '0': [] },
+      history: {},
+      scheduleUpdatedAt: 0
+    };
+  }
+  DOW_LIST.forEach(d => {
+    if (!Array.isArray(appData.workoutV2.days[d.key])) {
+      appData.workoutV2.days[d.key] = [];
+    }
+  });
+  if (!appData.workoutV2.history || typeof appData.workoutV2.history !== 'object' || Array.isArray(appData.workoutV2.history)) {
+    appData.workoutV2.history = {};
+  }
+}
+
+function getProgressiveAdvice(ex, historyList) {
+  const pastSessions = [];
+  for (const h of (historyList || [])) {
+    if (Array.isArray(h.items)) {
+      const found = h.items.find(it => it.name.toLowerCase() === ex.name.toLowerCase());
+      if (found) {
+        pastSessions.push(found);
+        if (pastSessions.length === 3) break;
+      }
+    }
+  }
+
+  let isPlateau = false;
+  if (pastSessions.length === 3) {
+    const sigs = pastSessions.map(s => `${s.weight || '0'}|${s.reps || ''}`);
+    if (sigs[0] === sigs[1] && sigs[1] === sigs[2]) {
+      isPlateau = true;
+    }
+  }
+
+  let targetText = '';
+  const wNum = parseFloat(ex.prevW);
+  const repsParts = (ex.prevReps || '').split('/').map(x => parseInt(x.trim(), 10)).filter(n => !isNaN(n));
+
+  if (repsParts.length > 0) {
+    const allHigh = repsParts.every(r => r >= 12);
+    if (allHigh && !isNaN(wNum) && wNum > 0) {
+      const nextW = Math.round((wNum + 2.5) * 10) / 10;
+      targetText = `Mục tiêu: ${nextW}kg • 8–10 reps`;
+    } else {
+      const minVal = Math.min(...repsParts);
+      const minIdx = repsParts.indexOf(minVal);
+      const nextReps = [...repsParts];
+      nextReps[minIdx] = minVal + 1;
+      targetText = `Mục tiêu: ${!isNaN(wNum) ? wNum + 'kg • ' : ''}${nextReps.join('/')} (+1 rep)`;
+    }
+  } else if (!isNaN(wNum) && wNum > 0) {
+    targetText = `Mục tiêu: ${wNum}kg • Vượt số rep cũ`;
+  }
+
+  return { isPlateau, targetText };
+}
+
+function selectWoDow(dowKey) {
+  selectedWoDow = dowKey;
+  renderWorkoutTab();
+}
+
+function syncWorkoutScheduleDay(dowKey) {
+  const now = Date.now();
+  appData.workoutV2.scheduleUpdatedAt = now;
+  LockInSync.patchChanges({
+    [`workoutV2/days/${dowKey}`]: appData.workoutV2.days[dowKey],
+    'workoutV2/scheduleUpdatedAt': now
+  });
+}
+
+function addWorkoutExercise() {
+  ensureWorkoutData();
+  const mInput = document.getElementById('woGroupInput');
+  const eInput = document.getElementById('woExInput');
+  const muscleName = (mInput.value.trim() || 'CHUNG').toUpperCase();
+  const exName = eInput.value.trim();
+  if (!exName) return alert('Hãy nhập tên bài tập!');
+
+  const groups = appData.workoutV2.days[selectedWoDow];
+  let grp = groups.find(g => g.muscle.toUpperCase() === muscleName);
+  if (!grp) {
+    grp = { muscle: muscleName, exercises: [] };
+    groups.push(grp);
+  }
+  grp.exercises.push({
+    id: LockInSync.generateId('ex'),
+    name: exName,
+    prevW: '', prevReps: '',
+    curW: '', s1: '', s2: '', s3: '', s4: ''
+  });
+  eInput.value = '';
+  renderWorkoutTab();
+  syncWorkoutScheduleDay(selectedWoDow);
+}
+
+function updateWorkoutCell(gIdx, eIdx, field, val) {
+  ensureWorkoutData();
+  const ex = appData.workoutV2.days[selectedWoDow]?.[gIdx]?.exercises?.[eIdx];
+  if (ex) {
+    ex[field] = val;
+    syncWorkoutScheduleDay(selectedWoDow);
+  }
+}
+
+function deleteWorkoutExercise(gIdx, eIdx) {
+  ensureWorkoutData();
+  const groups = appData.workoutV2.days[selectedWoDow];
+  if (!groups) return;
+  groups[gIdx].exercises.splice(eIdx, 1);
+  if (groups[gIdx].exercises.length === 0) groups.splice(gIdx, 1);
+  renderWorkoutTab();
+  syncWorkoutScheduleDay(selectedWoDow);
+}
+
+function commitWorkoutSession() {
+  ensureWorkoutData();
+  const groups = appData.workoutV2.days[selectedWoDow];
+  if (!groups || groups.length === 0) return alert('Ngày này chưa có bài tập nào!');
+
+  const lines = [];
+  const items = [];
+  const snapshot = [];
+
+  groups.forEach(g => {
+    const snapExs = [];
+    g.exercises.forEach(ex => {
+      const s1 = (ex.s1 || '').trim();
+      const s2 = (ex.s2 || '').trim();
+      const s3 = (ex.s3 || '').trim();
+      const s4 = (ex.s4 || '').trim();
+      const setsArr = [s1, s2, s3, s4].filter(Boolean);
+      const wNow = (ex.curW || '').trim();
+
+      if (wNow || setsArr.length > 0) {
+        const finalW = wNow || ex.prevW || '';
+        const finalReps = setsArr.join(' / ');
+        lines.push(`${ex.name}: ${finalW ? finalW + 'kg' : '-'} (${finalReps || 'giữ mức'})`);
+        items.push({ muscle: g.muscle, name: ex.name, weight: finalW, reps: finalReps });
+        snapExs.push({ name: ex.name, weight: finalW, s1, s2, s3, s4 });
+
+        if (wNow) ex.prevW = wNow;
+        if (finalReps) ex.prevReps = finalReps;
+        ex.curW = ''; ex.s1 = ''; ex.s2 = ''; ex.s3 = ''; ex.s4 = '';
+      }
+    });
+    if (snapExs.length > 0) snapshot.push({ muscle: g.muscle, exercises: snapExs });
+  });
+
+  if (lines.length === 0) {
+    return alert('Bạn chưa nhập mức tạ hoặc số reps mới nào ở các ô hôm nay!');
+  }
+
+  const dowObj = DOW_LIST.find(d => d.key === selectedWoDow);
+  const muscleTags = groups.map(g => g.muscle).join(' - ');
+  const bioKey = getBioDateKey();
+  const dateStr = bioKey.split('-').reverse().join('/');
+  const now = Date.now();
+  const histId = LockInSync.generateId('whist');
+
+  const histEntry = {
+    id: histId,
+    dateKey: bioKey,
+    dateStr,
+    header: `${dowObj ? dowObj.label : ''} (${dateStr}) • ${muscleTags}`,
+    lines,
+    items,
+    snapshot,
+    createdAt: now,
+    updatedAt: now,
+    deleted: false
+  };
+
+  appData.workoutV2.history[histId] = histEntry;
+  appData.workoutV2.scheduleUpdatedAt = now;
+
+  renderAll();
+  LockInSync.patchChanges({
+    [`workoutV2/days/${selectedWoDow}`]: appData.workoutV2.days[selectedWoDow],
+    'workoutV2/scheduleUpdatedAt': now,
+    [`workoutV2/history/${histId}`]: histEntry
+  });
+  alert('Đã chốt buổi tập! Kỷ lục mới đã cập nhật & lưu vào lịch sử dài hạn.');
+}
+
+function deleteWorkoutHistory(id) {
+  ensureWorkoutData();
+  const entry = appData.workoutV2.history[id];
+  if (!entry) return;
+
+  const now = Date.now();
+  entry.deleted = true;
+  entry.deletedAt = now;
+  entry.updatedAt = now;
+
+  renderAll();
+  LockInSync.patchChanges({
+    [`workoutV2/history/${id}/deleted`]: true,
+    [`workoutV2/history/${id}/deletedAt`]: now,
+    [`workoutV2/history/${id}/updatedAt`]: now
+  });
+}
+
+let expandedHistoryId = null;
+function toggleHistorySnapshot(id) {
+  expandedHistoryId = (expandedHistoryId === id) ? null : id;
+  renderWorkoutTab();
+}
+
+let currentCompareRecords = [];
+
+function renderWorkoutCompare() {
+  const exSelect = document.getElementById('woCompareExSelect');
+  const box = document.getElementById('woCompareBox');
+  if (!exSelect || !box) return;
+
+  const chosenEx = exSelect.value;
+  if (!chosenEx) { box.style.display = 'none'; return; }
+
+  const records = [];
+  const histAsc = [...getActiveWorkoutHistory()].reverse();
+  histAsc.forEach(h => {
+    const dLabel = h.dateStr || (h.header.match(/\(([^)]+)\)/)?.[1]) || 'Không rõ ngày';
+    if (Array.isArray(h.items)) {
+      h.items.filter(it => it.name.toLowerCase() === chosenEx.toLowerCase()).forEach(it => {
+        records.push({ date: dLabel, weight: it.weight, reps: it.reps });
+      });
+    }
+  });
+
+  if (records.length === 0) { box.style.display = 'none'; return; }
+
+  currentCompareRecords = records;
+  box.style.display = 'block';
+
+  const first = records[0];
+  document.getElementById('woFirstDate').textContent = first.date;
+  document.getElementById('woFirstPerf').textContent = `${first.weight ? first.weight + 'kg' : '-'} • ${first.reps || '-'}`;
+
+  const targetSel = document.getElementById('woCompareTargetSelect');
+  targetSel.innerHTML = records.map((r, idx) =>
+    `<option value="${idx}" ${idx === records.length - 1 ? 'selected' : ''}>${idx === records.length - 1 ? 'Mới nhất: ' : ''}${r.date}</option>`
+  ).join('');
+
+  updateWoTargetDetail();
+}
+
+function updateWoTargetDetail() {
+  if (!currentCompareRecords.length) return;
+  const first = currentCompareRecords[0];
+  const idx = Number(document.getElementById('woCompareTargetSelect').value) || 0;
+  const target = currentCompareRecords[idx];
+
+  document.getElementById('woTargetPerf').textContent = `${target.weight ? target.weight + 'kg' : '-'} • ${target.reps || '-'}`;
+
+  const w1 = parseFloat(first.weight);
+  const w2 = parseFloat(target.weight);
+  const diffEl = document.getElementById('woDiffSummary');
+  if (!isNaN(w1) && !isNaN(w2)) {
+    const diff = Math.round((w2 - w1) * 10) / 10;
+    const sign = diff > 0 ? '+' : '';
+    diffEl.textContent = `Chênh lệch mức tạ: ${sign}${diff}kg (Qua ${currentCompareRecords.length} buổi ghi nhận)`;
+  } else {
+    diffEl.textContent = `Đã ghi nhận tổng cộng ${currentCompareRecords.length} buổi cho bài tập này`;
+  }
+}
+
+function renderHistorySnapshotTable(h) {
+  if (Array.isArray(h.snapshot) && h.snapshot.length > 0) {
+    return h.snapshot.map(grp => `
+      <div class="wo-sheet-card" style="margin-top:8px; margin-bottom:4px;">
+        <div class="wo-muscle-banner" style="padding:5px 10px; font-size:0.74rem;">
+          <span>${escapeHTML(grp.muscle)}</span>
+        </div>
+        <table class="wo-sheet-table" style="font-size:0.74rem;">
+          <thead>
+            <tr>
+              <th style="width:42%;">Bài tập</th>
+              <th style="color:var(--fire-bright);">Tạ</th>
+              <th>S1</th>
+              <th>S2</th>
+              <th>S3</th>
+              <th>S4</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${grp.exercises.map(ex => `
+              <tr>
+                <td class="wo-ex-cell" style="padding:5px 8px !important; font-weight:700;">${escapeHTML(ex.name)}</td>
+                <td style="color:var(--fire-bright); font-weight:800;">${ex.weight ? escapeHTML(ex.weight) + 'kg' : '-'}</td>
+                <td>${escapeHTML(ex.s1 || '-')}</td>
+                <td>${escapeHTML(ex.s2 || '-')}</td>
+                <td>${escapeHTML(ex.s3 || '-')}</td>
+                <td>${escapeHTML(ex.s4 || '-')}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `).join('');
+  }
+  return `<div style="font-size:0.75rem; color:var(--text-dim); margin-top:6px; line-height:1.5;">${escapeHTML((h.lines || []).join(' • '))}</div>`;
+}
+
+function renderWorkoutTab() {
+  const barEl = document.getElementById('woWeekBar');
+  if (!barEl) return;
+  ensureWorkoutData();
+  updateWoTimerUI();
+  const wo = appData.workoutV2;
+  const activeHistory = getActiveWorkoutHistory();
+
+  barEl.innerHTML = DOW_LIST.map(d => {
+    const grps = wo.days[d.key] || [];
+    const tag = grps.length > 0 ? grps.map(g => g.muscle).join('/') : 'Nghỉ';
+    const isAct = d.key === selectedWoDow;
+    return `
+      <div class="wo-dow-btn ${isAct ? 'active' : ''} ${grps.length > 0 ? 'has-plan' : ''}" onclick="selectWoDow('${d.key}')">
+        <span class="dow-lbl">${d.label}</span>
+        <span class="dow-tag">${escapeHTML(tag)}</span>
+      </div>
+    `;
+  }).join('');
+
+  const dowLabel = DOW_LIST.find(d => d.key === selectedWoDow)?.label || '';
+  const groups = wo.days[selectedWoDow] || [];
+  const bodyEl = document.getElementById('workoutScheduleBody');
+
+  if (groups.length === 0) {
+    bodyEl.innerHTML = `<div class="forge-card" style="text-align:center; color:var(--muted); font-size:0.82rem;">${dowLabel} chưa có bài tập nào. Nhập nhóm cơ & tên bài ở trên để thêm!</div>`;
+  } else {
+    bodyEl.innerHTML = groups.map((grp, gIdx) => `
+      <div class="wo-sheet-card">
+        <div class="wo-muscle-banner">
+          <span>${escapeHTML(grp.muscle)}</span>
+          <span style="font-size:0.68rem; color:var(--muted); font-weight:700;">${grp.exercises.length} bài</span>
+        </div>
+        <table class="wo-sheet-table">
+          <thead>
+            <tr>
+              <th>Bài tập & Mục tiêu</th>
+              <th style="color:var(--fire-bright);">Tạ</th>
+              <th>S1</th>
+              <th>S2</th>
+              <th>S3</th>
+              <th>S4</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            ${grp.exercises.map((ex, eIdx) => {
+              const prevText = (ex.prevW || ex.prevReps)
+                ? `Cũ: ${ex.prevW ? ex.prevW + 'kg' : ''}${ex.prevW && ex.prevReps ? ' • ' : ''}${ex.prevReps || ''}`
+                : '';
+              const advice = getProgressiveAdvice(ex, activeHistory);
+              return `
+                <tr>
+                  <td class="wo-ex-cell">
+                    <div class="wo-ex-title">${escapeHTML(ex.name)}</div>
+                    ${prevText ? `<span class="wo-prev-badge">${escapeHTML(prevText)}</span>` : ''}
+                    ${advice.targetText ? `<div class="wo-target-badge">${escapeHTML(advice.targetText)}</div>` : ''}
+                    ${advice.isPlateau ? `<div class="wo-plateau-badge">⚠ Chững 3 buổi • Đổi nhịp/Tăng nhẹ</div>` : ''}
+                  </td>
+                  <td><input class="wo-cell-input weight" value="${escapeHTML(ex.curW || '')}" placeholder="${escapeHTML(ex.prevW || '-')}" onchange="updateWorkoutCell(${gIdx},${eIdx},'curW',this.value)"/></td>
+                  <td><input class="wo-cell-input" value="${escapeHTML(ex.s1 || '')}" placeholder="-" onchange="updateWorkoutCell(${gIdx},${eIdx},'s1',this.value)"/></td>
+                  <td><input class="wo-cell-input" value="${escapeHTML(ex.s2 || '')}" placeholder="-" onchange="updateWorkoutCell(${gIdx},${eIdx},'s2',this.value)"/></td>
+                  <td><input class="wo-cell-input" value="${escapeHTML(ex.s3 || '')}" placeholder="-" onchange="updateWorkoutCell(${gIdx},${eIdx},'s3',this.value)"/></td>
+                  <td><input class="wo-cell-input" value="${escapeHTML(ex.s4 || '')}" placeholder="-" onchange="updateWorkoutCell(${gIdx},${eIdx},'s4',this.value)"/></td>
+                  <td>
+                    <button style="background:none; border:none; color:var(--muted); cursor:pointer; padding:2px;" onclick="deleteWorkoutExercise(${gIdx},${eIdx})">${ICON_X}</button>
+                  </td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    `).join('');
+  }
+
+  const exSet = new Set();
+  const yearSet = new Set();
+  Object.values(wo.days).forEach(dayGrps => dayGrps.forEach(g => g.exercises.forEach(ex => exSet.add(ex.name))));
+  activeHistory.forEach(h => {
+    if (Array.isArray(h.items)) h.items.forEach(it => exSet.add(it.name));
+    const yr = h.dateKey ? h.dateKey.slice(0, 4) : (h.header.match(/\/(\d{4})\)/)?.[1]);
+    if (yr) yearSet.add(yr);
+  });
+
+  const exSel = document.getElementById('woCompareExSelect');
+  const prevExVal = exSel.value;
+  exSel.innerHTML = `<option value="">-- Chọn bài tập để so sánh --</option>` +
+    Array.from(exSet).map(name => `<option value="${escapeHTML(name)}" ${name === prevExVal ? 'selected' : ''}>${escapeHTML(name)}</option>`).join('');
+
+  const yrSel = document.getElementById('woFilterYearSelect');
+  const prevYrVal = yrSel.value || 'ALL';
+  yrSel.innerHTML = `<option value="ALL">Tất cả năm</option>` +
+    Array.from(yearSet).sort().reverse().map(y => `<option value="${y}" ${y === prevYrVal ? 'selected' : ''}>Năm ${y}</option>`).join('');
+
+  renderWorkoutCompare();
+
+  const filteredHist = prevYrVal === 'ALL'
+    ? activeHistory
+    : activeHistory.filter(h => (h.dateKey && h.dateKey.startsWith(prevYrVal)) || h.header.includes('/' + prevYrVal + ')'));
+
+  document.getElementById('woHistoryCount').textContent = `${filteredHist.length} buổi`;
+  document.getElementById('workoutHistoryList').innerHTML = filteredHist.length === 0
+    ? `<div style="font-size:0.8rem; color:var(--muted); text-align:center;">Nhập số rep/tạ hôm nay rồi bấm "Chốt buổi tập" để lưu mốc tiến độ.</div>`
+    : filteredHist.map(h => {
+      const isOpen = expandedHistoryId === h.id;
+      const safeId = escapeJsArg(h.id);
+      return `
+        <div class="log-row" style="flex-direction:column; align-items:stretch;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <div style="flex:1; cursor:pointer;" onclick="toggleHistorySnapshot('${safeId}')">
+              <strong style="color:var(--fire-bright);">${escapeHTML(h.header)}</strong>
+              <span style="font-size:0.7rem; color:var(--muted); margin-left:6px;">${isOpen ? '▲ Thu gọn bảng' : '▼ Xem bảng'}</span>
+            </div>
+            <button class="filter-chip" style="padding:5px 7px;" onclick="deleteWorkoutHistory('${safeId}')">${ICON_X}</button>
+          </div>
+          ${isOpen ? renderHistorySnapshotTable(h) : ''}
+        </div>
+      `;
+    }).join('');
+}
+
+/* ==================== CÀI ĐẶT, SAO LƯU & ĐỒNG BỘ ==================== */
+function loadSettingsUI() {
+  const s = appData.settings || {};
+  document.getElementById('cfgResetHour').value = s.resetHour ?? 5;
+  document.getElementById('cfgFirebaseUrl').value = s.firebaseUrl || '';
+  document.getElementById('cfgUserKey').value = s.userKey || 'ngthien52';
+  renderSyncMetaInfo();
+}
+
+function saveSettings() {
+  const now = Date.now();
+  appData.settings.resetHour = Number(document.getElementById('cfgResetHour').value);
+  appData.settings.updatedAt = now;
+  LockInSync.patchChanges({
+    settings: appData.settings
+  });
+  renderAll();
+  alert('Đã lưu cài đặt thành công!');
+}
+
+function toggleUserKeyVisibility() {
+  const inp = document.getElementById('cfgUserKey');
+  const icon = document.getElementById('userKeyEyeIcon');
+  if (!inp) return;
+  const isHidden = inp.type === 'password';
+  inp.type = isHidden ? 'text' : 'password';
+  if (icon) {
+    icon.innerHTML = isHidden
+      ? '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>'
+      : '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>';
+  }
+}
+
+async function saveFirebaseConfig(silent = false) {
+  let url = document.getElementById('cfgFirebaseUrl').value.trim().replace(/\/+$/, '');
+  const userKey = document.getElementById('cfgUserKey').value.trim() || 'ngthien52';
+
+  appData.settings.firebaseUrl = url;
+  appData.settings.userKey = userKey;
+  appData.settings.updatedAt = Date.now();
+  LockInSync.saveLocalOnly(appData, false);
+
+  if (!url) {
+    LockInSync.setStatus('local');
+    if (!silent) alert('Đã ngắt kết nối Firebase. Dữ liệu sẽ chỉ lưu cục bộ trên máy.');
+    return;
+  }
+
+  // Luôn kéo & hợp nhất từ Firebase trước để không bao giờ ghi đè mất dữ liệu đám mây
+  LockInSync.initialSyncCompleted = false;
+  const ok = await LockInSync.pullAndMerge({ isInitial: true, silent });
+  if (ok) {
+    await LockInSync.runSafeAutoRollover(getBioDateKey());
+    LockInSync.watchRemoteTimestamp();
+    renderAll();
+    if (!silent) alert('Đã lưu cấu hình và kích hoạt đồng bộ tự động hai chiều!');
+  } else if (!silent) {
+    alert('Không thể kết nối tới Firebase. Hãy kiểm tra lại URL hoặc kết nối mạng.');
+  }
+}
+
+async function forcePullFromFirebase() {
+  if (!LockInSync.hasFirebaseConfig()) {
+    return alert('Chưa cấu hình Firebase Database URL.');
+  }
+  const confirmed = confirm(
+    'Ép tải lại toàn bộ dữ liệu từ đám mây?\n\nCác thay đổi cục bộ chưa đẩy lên (nếu có) sẽ được thay thế bằng bản đang lưu trên Firebase.'
+  );
+  if (!confirmed) return;
+
+  const ok = await LockInSync.pullAndMerge({ silent: false, forceRemote: true });
+  if (ok) {
+    await LockInSync.runSafeAutoRollover(getBioDateKey());
+    LockInSync.watchRemoteTimestamp();
+    renderAll();
+    alert('Đã ép tải lại dữ liệu mới nhất từ Firebase!');
+  } else {
+    alert('Không thể tải dữ liệu từ Firebase. Vui lòng kiểm tra kết nối mạng.');
+  }
+}
+
+async function forcePushToFirebase() {
+  if (!LockInSync.hasFirebaseConfig()) {
+    return alert('Chưa cấu hình Firebase Database URL.');
+  }
+  const confirmed = confirm(
+    'Ép đẩy toàn bộ dữ liệu hiện tại trên máy lên Firebase?\n\nThao tác này sẽ ghi đè bản hiện tại của thiết bị này lên nhánh đám mây.'
+  );
+  if (!confirmed) return;
+
+  const ok = await LockInSync.pushFullSnapshot(appData);
+  if (ok) {
+    renderAll();
+    alert('Đã ép đẩy toàn bộ dữ liệu hiện tại lên Firebase!');
+  } else {
+    alert('Không thể đẩy dữ liệu lên Firebase. Vui lòng kiểm tra kết nối mạng.');
+  }
+}
+
+function backupJSON() {
+  const exportPayload = {
+    exportedAt: new Date().toISOString(),
+    app: 'LockIn',
+    schemaVersion: 2,
+    data: appData
+  };
+  const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `LockIn_Backup_${getBioDateKey()}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+function restoreJSON(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const inputEl = e.target;
+
+  const reader = new FileReader();
+  reader.onload = async ev => {
+    try {
+      const parsed = JSON.parse(ev.target.result);
+      const rawData = (parsed && parsed.data && typeof parsed.data === 'object') ? parsed.data : parsed;
+      if (!rawData || typeof rawData !== 'object' || (!rawData.days && !rawData.milestones && !rawData.settings)) {
+        throw new Error('Cấu trúc JSON không hợp lệ');
+      }
+
+      const confirmed = confirm(
+        'Xác nhận khôi phục dữ liệu từ file sao lưu?\n\nDữ liệu hiện tại trên thiết bị này (và đám mây nếu đang kết nối Firebase) sẽ được thay thế bằng bản sao lưu bạn vừa chọn.'
+      );
+      if (!confirmed) {
+        inputEl.value = '';
+        return;
+      }
+
+      const currentUrl = appData.settings.firebaseUrl;
+      const currentKey = appData.settings.userKey;
+      const normalized = LockInSync.normalizeAppData(rawData);
+      if (!normalized.settings.firebaseUrl && currentUrl) {
+        normalized.settings.firebaseUrl = currentUrl;
+        normalized.settings.userKey = currentKey;
+      }
+
+      appData = normalized;
+      await LockInSync.pushFullSnapshot(appData);
+      loadSettingsUI();
+      renderAll();
+      alert('Khôi phục dữ liệu thành công!');
+    } catch (err) {
+      alert('File sao lưu không hợp lệ hoặc bị hỏng!');
+    } finally {
+      inputEl.value = '';
+    }
+  };
+  reader.readAsText(file);
+}
+
+function switchTab(tabName, btn) {
+  document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+  const pane = document.getElementById('tab-' + tabName);
+  if (pane) pane.classList.add('active');
+  if (btn) btn.classList.add('active');
+  renderAll();
+}
+
+function restoreActiveWoTimer() {
+  try {
+    const raw = localStorage.getItem(WO_TIMER_PERSIST_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    woTimerState.baseElapsedSec = saved.baseElapsedSec || 0;
+    woTimerState.startedAt = saved.startedAt || null;
+    woTimerState.running = !!saved.running;
+    if (woTimerState.running) {
+      syncWoTimerClock();
+      woTimerState.intervalId = setInterval(syncWoTimerClock, 500);
+    } else if (woTimerState.baseElapsedSec > 0) {
+      syncWoTimerClock();
+    }
+  } catch (e) {}
+}
+
+/* ==================== SỰ KIỆN MẠNG, FOCUS & KHỞI ĐỘNG ==================== */
+window.addEventListener('online', async () => {
+  if (LockInSync.hasFirebaseConfig()) {
+    const ok = await LockInSync.pullAndMerge({ silent: true });
+    if (ok) {
+      await LockInSync.runSafeAutoRollover(getBioDateKey());
+      LockInSync.watchRemoteTimestamp();
+      renderAll();
+    }
+  }
+});
+
+window.addEventListener('offline', () => {
+  if (LockInSync.hasFirebaseConfig()) {
+    LockInSync.setStatus('offline', 'Mất kết nối mạng');
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    if (woTimerState.running) syncWoTimerClock();
+    if (LockInSync.hasFirebaseConfig()) {
+      LockInSync.pullAndMerge({ silent: true });
+    }
+  }
+});
+
+window.addEventListener('focus', () => {
+  if (LockInSync.hasFirebaseConfig()) {
+    LockInSync.pullAndMerge({ silent: true });
+  }
+});
+
+setInterval(() => {
+  if (!document.hidden && LockInSync.hasFirebaseConfig()) {
+    LockInSync.pullAndMerge({ silent: true });
+  }
+}, 20000);
+
+/* ==================== HỦY SERVICE WORKER CŨ & OTA ANDROID ==================== */
+function cleanupLegacyPWA() {
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.getRegistrations()
+      .then(regs => Promise.all(regs.map(r => r.unregister())))
+      .catch(() => {});
+  }
+  if ('caches' in window) {
+    caches.keys()
+      .then(keys => Promise.all(keys.map(k => caches.delete(k))))
+      .catch(() => {});
+  }
+}
+
+function setupNativeAndroidAndOta() {
+  const OTA_VERSION_URL = 'https://github.com/NgThien52/LockIn/releases/latest/download/version.json';
+  const OTA_BUNDLE_URL = 'https://github.com/NgThien52/LockIn/releases/latest/download/web-bundle.zip';
+  const OTA_LOCAL_VERSION_KEY = 'lockin_ota_version';
+  let otaChecking = false;
+
+  async function checkOtaUpdate() {
+    if (otaChecking) return;
+    const updater = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.CapacitorUpdater;
+    if (!updater) return;
+    otaChecking = true;
+    try {
+      const res = await fetch(`${OTA_VERSION_URL}?t=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const remote = await res.json();
+      const remoteVer = remote && remote.version ? String(remote.version) : '';
+      if (!remoteVer) return;
+
+      const localVer = localStorage.getItem(OTA_LOCAL_VERSION_KEY) || '';
+      if (remoteVer === localVer) return;
+
+      const bundleUrl = (remote.url && String(remote.url)) || OTA_BUNDLE_URL;
+      const bundle = await updater.download({ url: bundleUrl, version: remoteVer });
+      if (bundle && bundle.id) {
+        localStorage.setItem(OTA_LOCAL_VERSION_KEY, remoteVer);
+        try {
+          await updater.set({ id: bundle.id });
+        } catch (setErr) {
+          localStorage.setItem(OTA_LOCAL_VERSION_KEY, localVer);
+        }
+      }
+    } catch (e) {
+      // Bỏ qua lỗi mạng khi kiểm tra OTA ngầm
+    } finally {
+      otaChecking = false;
+    }
+  }
+
+  if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) {
+    const capUpdater = window.Capacitor.Plugins && window.Capacitor.Plugins.CapacitorUpdater;
+    if (capUpdater && capUpdater.notifyAppReady) {
+      capUpdater.notifyAppReady().catch(() => {});
+    }
+
+    const capApp = window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+    if (capApp && capApp.addListener) {
+      capApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) {
+          checkOtaUpdate();
+          if (LockInSync.hasFirebaseConfig()) LockInSync.pullAndMerge({ silent: true });
+        }
+      });
+
+      capApp.addListener('backButton', () => {
+        const openModal = document.querySelector('.modal.open, .modal.active, .modal-overlay.open, .modal-overlay.active, dialog[open], [role="dialog"][aria-hidden="false"]');
+        if (openModal) {
+          if (typeof openModal.close === 'function') {
+            openModal.close();
+          } else {
+            openModal.classList.remove('open', 'active');
+            openModal.setAttribute('aria-hidden', 'true');
+          }
+          return;
+        }
+        if (expandedHistoryId !== null) {
+          expandedHistoryId = null;
+          renderWorkoutTab();
+          return;
+        }
+        const activePane = document.querySelector('.tab-pane.active');
+        if (activePane && activePane.id !== 'tab-home') {
+          switchTab('home', document.querySelector('.nav-btn'));
+          return;
+        }
+        capApp.exitApp();
+      });
+    }
+
+    checkOtaUpdate();
+  }
+}
+
+/* ==================== KHỞI ĐỘNG ỨNG DỤNG (SINGLE SOURCE OF TRUTH) ==================== */
+(async function init() {
+  LockInSync.configure({
+    getAppData: () => appData,
+    setAppData: (next) => { appData = next; },
+    onStatusChange: (status, detail, lastSuccessAt) => renderSyncStatusUI(status, detail, lastSuccessAt),
+    onDataUpdated: () => {
+      loadSettingsUI();
+      renderAll();
+    }
+  });
+
+  // Bước 1: Hiển thị nhanh từ bộ nhớ đệm cục bộ, TUYỆT ĐỐI KHÔNG đẩy lên Firebase hay chạy rollover trước
+  appData = LockInSync.loadLocalData();
+
+  const todayKey = getBioDateKey();
+  selectedBioKey = todayKey;
+  const [tY, tM] = todayKey.split('-').map(Number);
+  viewYear = tY;
+  viewMonth = tM - 1;
+
+  loadSettingsUI();
+  restoreActiveWoTimer();
+  renderAll();
+
+  cleanupLegacyPWA();
+  setupNativeAndroidAndOta();
+
+  // Bước 2: Tải & hợp nhất dữ liệu từ Firebase trước, SAU ĐÓ mới chạy rollover an toàn
+  if (LockInSync.hasFirebaseConfig()) {
+    const ok = await LockInSync.pullAndMerge({ isInitial: true, silent: true });
+    if (ok) {
+      const moved = await LockInSync.runSafeAutoRollover(getBioDateKey());
+      if (moved > 0) renderAll();
+      LockInSync.watchRemoteTimestamp();
+    }
+  } else {
+    LockInSync.initialSyncCompleted = true;
+    LockInSync.setStatus('local');
+    const moved = await LockInSync.runSafeAutoRollover(getBioDateKey());
+    if (moved > 0) renderAll();
+  }
+})();
