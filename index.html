@@ -7,7 +7,7 @@
   <title>Lock In - Phát Triển Bản Thân</title>
   <link rel="icon" type="image/png" href="./logo.png" />
   <link rel="apple-touch-icon" href="./logo.png" />
-  <link rel="stylesheet" href="./style.css?v=1.1.5" />
+  <link rel="stylesheet" href="./style.css?v=1.2.0" />
 </head>
 <body>
 
@@ -95,13 +95,22 @@
   <!-- TAB 2: THÓI QUEN -->
   <div id="tab-habits" class="tab-pane">
     <div style="margin-bottom:10px;">
-      <div style="font-size:1.05rem; font-weight:900; text-transform:uppercase; letter-spacing:0.6px;">Thói Quen Hằng Ngày</div>
-      <div style="font-size:0.72rem; color:var(--muted);">Tự động đổ sang thẻ Hôm nay & quyết định Chuỗi đạt chuẩn</div>
+      <div style="font-size:1.05rem; font-weight:900; text-transform:uppercase; letter-spacing:0.6px;">Thói Quen Kỷ Luật</div>
+      <div style="font-size:0.72rem; color:var(--muted);">Tự động đổ sang thẻ Hôm nay theo buổi & quyết định Chuỗi đạt chuẩn</div>
     </div>
 
     <div class="forge-card" style="padding:12px;">
-      <input type="text" class="forge-input" id="newHabitInput" placeholder="Tên thói quen mới (VD: Học tiếng Anh 30 phút, Đọc sách 15 trang)..." onkeypress="if(event.key==='Enter') addHabitTemplate()"/>
-      <div style="display:grid; grid-template-columns: 1fr auto; gap:8px; align-items:center;">
+      <input type="text" class="forge-input" id="newHabitInput" placeholder="Tên thói quen mới (VD: Học tiếng Anh 30 phút)..." onkeypress="if(event.key==='Enter') addHabitTemplate()"/>
+
+      <div style="font-size:0.7rem; color:var(--muted); font-weight:800; text-transform:uppercase; margin-bottom:6px;">Khung giờ thực hiện</div>
+      <div class="habit-time-pills" id="habitTimePills">
+        <button type="button" class="filter-chip active" data-time="anytime" onclick="selectHabitTimePill(this)">Bất kỳ lúc nào</button>
+        <button type="button" class="filter-chip" data-time="morning" onclick="selectHabitTimePill(this)">Buổi sáng</button>
+        <button type="button" class="filter-chip" data-time="afternoon" onclick="selectHabitTimePill(this)">Buổi chiều</button>
+        <button type="button" class="filter-chip" data-time="evening" onclick="selectHabitTimePill(this)">Buổi tối</button>
+      </div>
+
+      <div style="display:grid; grid-template-columns: 1fr auto; gap:8px; align-items:center; margin-top:10px;">
         <select class="forge-input" style="margin-bottom:0; padding:9px 10px; font-size:0.82rem;" id="newHabitFreq" onchange="toggleHabitCustomDaysUI()">
           <option value="daily">Mỗi ngày (T2 – CN)</option>
           <option value="weekdays">Ngày trong tuần (T2 – T6)</option>
@@ -110,6 +119,7 @@
         </select>
         <button type="button" class="filter-chip active" style="border-radius:12px; padding:10px 14px;" onclick="addHabitTemplate()">Thêm thói quen</button>
       </div>
+
       <div id="habitCustomDaysRow" class="habit-custom-days" style="display:none;">
         <button type="button" class="habit-day-btn active" data-day="1" onclick="toggleCustomDayBtn(this)">T2</button>
         <button type="button" class="habit-day-btn active" data-day="2" onclick="toggleCustomDayBtn(this)">T3</button>
@@ -118,6 +128,14 @@
         <button type="button" class="habit-day-btn active" data-day="5" onclick="toggleCustomDayBtn(this)">T6</button>
         <button type="button" class="habit-day-btn" data-day="6" onclick="toggleCustomDayBtn(this)">T7</button>
         <button type="button" class="habit-day-btn" data-day="0" onclick="toggleCustomDayBtn(this)">CN</button>
+      </div>
+
+      <div style="font-size:0.68rem; color:var(--muted); font-weight:800; text-transform:uppercase; margin:12px 0 6px;">Tạo nhanh 1 chạm</div>
+      <div class="habit-quick-chips" id="habitQuickChips">
+        <button type="button" class="quick-habit-chip" onclick="quickAddHabit('Học tiếng Anh 30 phút', 'morning')">+ Học tiếng Anh 30 phút (Sáng)</button>
+        <button type="button" class="quick-habit-chip" onclick="quickAddHabit('Đọc sách kỹ thuật 20 trang', 'evening')">+ Đọc sách 20 trang (Tối)</button>
+        <button type="button" class="quick-habit-chip" onclick="quickAddHabit('Uống đủ 2 lít nước', 'anytime')">+ Uống đủ 2L nước</button>
+        <button type="button" class="quick-habit-chip" onclick="quickAddHabit('Ngủ trước 0h30', 'evening')">+ Ngủ trước 0h30 (Tối)</button>
       </div>
     </div>
 
@@ -355,10 +373,10 @@
       <div class="ota-version-row">
         <div>
           <div style="font-size:0.8rem; font-weight:800; color:var(--text);">
-            Phiên bản ứng dụng: <span id="otaVersionLabel" style="color:var(--fire-bright);">v1.1.5</span>
+            Phiên bản ứng dụng: <span id="otaVersionLabel" style="color:var(--fire-bright);">v1.2.0</span>
           </div>
           <div id="otaStatusLabel" style="font-size:0.72rem; color:var(--muted); margin-top:3px;">
-            Đang dùng bản v1.1.5
+            Đang dùng bản v1.2.0
           </div>
         </div>
         <button type="button" class="filter-chip active" id="checkOtaBtn" style="padding:8px 12px;" onclick="LockInOTA.checkForUpdates(true)">
@@ -406,8 +424,8 @@
 </nav>
 
 <script src="./quotes.js"></script>
-<script src="./sync.js?v=1.1.5"></script>
-<script src="./ota-updater.js?v=1.1.5"></script>
-<script src="./app.js?v=1.1.5"></script>
+<script src="./sync.js?v=1.2.0"></script>
+<script src="./ota-updater.js?v=1.2.0"></script>
+<script src="./app.js?v=1.2.0"></script>
 </body>
 </html>

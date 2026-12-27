@@ -8,7 +8,7 @@
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '1.1.5';
+  const APP_VERSION = '1.2.0';
   const GITHUB_API_LATEST = 'https://api.github.com/repos/NgThien52/LockIn/releases/latest';
   const FALLBACK_VERSION_URL = 'https://github.com/NgThien52/LockIn/releases/latest/download/version.json';
   const FALLBACK_ZIP_URL = 'https://github.com/NgThien52/LockIn/releases/latest/download/ota-bundle.zip';

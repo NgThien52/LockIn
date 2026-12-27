@@ -150,15 +150,21 @@
     const updatedAt = Number(raw.updatedAt) || Number(raw.deletedAt) || fallbackTs || createdAt;
     const deleted = Boolean(raw.deleted);
     const validFreqs = ['daily', 'weekdays', 'weekends', 'custom'];
+    const validTimes = ['morning', 'afternoon', 'evening', 'anytime'];
     const frequency = validFreqs.includes(raw.frequency) ? raw.frequency : 'daily';
-    const customDays = Array.isArray(raw.customDays)
+    const timeOfDay = validTimes.includes(raw.timeOfDay) ? raw.timeOfDay : 'anytime';
+    let customDays = Array.isArray(raw.customDays)
       ? raw.customDays.map(Number).filter(n => !isNaN(n) && n >= 0 && n <= 6)
       : [];
+    if (customDays.length === 0 && frequency === 'daily') {
+      customDays = [0, 1, 2, 3, 4, 5, 6];
+    }
 
     const item = {
       id,
       title: String(raw.title || raw.text || ''),
       category: String(raw.category || ''),
+      timeOfDay,
       frequency,
       customDays,
       isActive: raw.isActive !== undefined ? Boolean(raw.isActive) : true,
@@ -179,12 +185,18 @@
     const habitId = String(raw.habitId || '');
     const id = raw.id ? String(raw.id) : (date && habitId ? `${date}_${habitId}` : generateId('hlog'));
     const updatedAt = Number(raw.updatedAt) || Number(raw.completedAt) || fallbackTs || Date.now();
-    const completed = Boolean(raw.completed);
+    const validStatuses = ['pending', 'completed', 'skipped'];
+    let status = validStatuses.includes(raw.status)
+      ? raw.status
+      : (raw.completed ? 'completed' : 'pending');
+    const completed = status === 'completed';
+
     const item = {
       id,
       date,
       habitId,
       titleSnapshot: String(raw.titleSnapshot || ''),
+      status,
       completed,
       updatedAt
     };

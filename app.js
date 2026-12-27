@@ -156,6 +156,29 @@ function getActiveSteps(ms) {
 }
 
 /* ==================== THÓI QUEN HẰNG NGÀY & CÔNG THỨC CHUỖI MỚI ==================== */
+const HABIT_TIME_ORDER = ['morning', 'afternoon', 'evening', 'anytime'];
+const HABIT_TIME_LABELS = {
+  morning: 'Buổi sáng',
+  afternoon: 'Buổi chiều',
+  evening: 'Buổi tối',
+  anytime: 'Bất kỳ lúc nào'
+};
+const HABIT_TIME_SHORT = {
+  morning: 'Sáng',
+  afternoon: 'Chiều',
+  evening: 'Tối',
+  anytime: 'Linh hoạt'
+};
+const ICON_SHIELD = '<svg class="ico ico-sm" style="width:12px;height:12px;" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>';
+
+let selectedNewHabitTime = 'anytime';
+
+function getHabitLogStatus(log) {
+  if (!log || log.deleted) return 'pending';
+  if (log.status === 'completed' || log.status === 'skipped') return log.status;
+  return log.completed ? 'completed' : 'pending';
+}
+
 function getActiveHabits() {
   if (!appData.habits || typeof appData.habits !== 'object') return [];
   return Object.values(appData.habits)
@@ -189,44 +212,62 @@ function getHabitsForDate(dateISO) {
   const habitsMap = (appData.habits && typeof appData.habits === 'object') ? appData.habits : {};
 
   if (dateISO < todayKey) {
-    // Ngày quá khứ: dựa trên bản ghi habitLogs đã lưu của ngày đó để bảo toàn lịch sử chuỗi
     const dayLogs = Object.values(logsMap)
       .filter(l => l && !l.deleted && l.date === dateISO);
 
     if (dayLogs.length > 0) {
       return dayLogs
-        .map(l => ({
-          habitId: l.habitId,
-          title: l.titleSnapshot || habitsMap[l.habitId]?.title || 'Thói quen',
-          completed: Boolean(l.completed),
-          order: Number(habitsMap[l.habitId]?.order) || 0,
-          createdAt: Number(habitsMap[l.habitId]?.createdAt) || 0
-        }))
-        .sort((a, b) => (a.order - b.order) || (a.createdAt - b.createdAt));
+        .map(l => {
+          const tpl = habitsMap[l.habitId];
+          const status = getHabitLogStatus(l);
+          return {
+            habitId: l.habitId,
+            title: l.titleSnapshot || tpl?.title || 'Thói quen',
+            timeOfDay: tpl?.timeOfDay || 'anytime',
+            status,
+            completed: status === 'completed',
+            order: Number(tpl?.order) || 0,
+            createdAt: Number(tpl?.createdAt) || 0
+          };
+        })
+        .sort((a, b) => {
+          const tDiff = HABIT_TIME_ORDER.indexOf(a.timeOfDay) - HABIT_TIME_ORDER.indexOf(b.timeOfDay);
+          if (tDiff !== 0) return tDiff;
+          return (a.order - b.order) || (a.createdAt - b.createdAt);
+        });
     }
     return [];
   }
 
-  // Hôm nay & tương lai: tự động lấy từ danh sách thói quen đang bật khớp tần suất
   return getActiveHabits()
     .filter(h => doesHabitApplyToDate(h, dateISO))
     .map(h => {
       const logId = `${dateISO}_${h.id}`;
       const log = logsMap[logId];
+      const status = getHabitLogStatus(log);
       return {
         habitId: h.id,
         title: h.title,
-        completed: Boolean(log && !log.deleted && log.completed),
+        timeOfDay: h.timeOfDay || 'anytime',
+        status,
+        completed: status === 'completed',
         order: Number(h.order) || 0,
         createdAt: Number(h.createdAt) || 0
       };
+    })
+    .sort((a, b) => {
+      const tDiff = HABIT_TIME_ORDER.indexOf(a.timeOfDay) - HABIT_TIME_ORDER.indexOf(b.timeOfDay);
+      if (tDiff !== 0) return tDiff;
+      return (a.order - b.order) || (a.createdAt - b.createdAt);
     });
 }
 
 function isDayHitStandard(bioKey) {
   const habitsForDay = getHabitsForDate(bioKey);
   if (habitsForDay.length === 0) return false;
-  return habitsForDay.every(h => h.completed);
+  const allHandled = habitsForDay.every(h => h.status === 'completed' || h.status === 'skipped');
+  const hasRealCompletion = habitsForDay.some(h => h.status === 'completed');
+  return allHandled && hasRealCompletion;
 }
 
 function calculateCoreStreak() {
@@ -245,32 +286,85 @@ function calculateCoreStreak() {
   return streak;
 }
 
-function calculateHabitStreak(habit) {
-  if (!habit || habit.deleted) return 0;
-  const logsMap = (appData.habitLogs && typeof appData.habitLogs === 'object') ? appData.habitLogs : {};
+function calculateHabitIndividualStats(habit) {
   const todayKey = getBioDateKey();
-  let streak = 0;
+  const logsMap = (appData.habitLogs && typeof appData.habitLogs === 'object') ? appData.habitLogs : {};
+  const createdKey = habit.createdAt ? getBioDateKey(new Date(habit.createdAt)) : shiftBioKey(todayKey, -27);
+  const effectiveHabit = { ...habit, isActive: true };
 
-  const todayLog = logsMap[`${todayKey}_${habit.id}`];
-  if (todayLog && !todayLog.deleted && todayLog.completed) {
-    streak = 1;
+  // 1. Lưới nhiệt 28 ngày gần nhất (từ -27 đến hôm nay)
+  const last28DaysMatrix = [];
+  let completed28 = 0;
+  let missed28 = 0;
+
+  for (let offset = -27; offset <= 0; offset++) {
+    const dk = shiftBioKey(todayKey, offset);
+    const log = logsMap[`${dk}_${habit.id}`];
+    const status = getHabitLogStatus(log);
+    const scheduled = doesHabitApplyToDate(effectiveHabit, dk);
+
+    let state = 'unscheduled';
+    if (status === 'completed') {
+      state = 'completed';
+      completed28++;
+    } else if (status === 'skipped') {
+      state = 'skipped';
+    } else if (dk === todayKey) {
+      state = scheduled ? 'today_pending' : 'unscheduled';
+    } else if (dk >= createdKey && scheduled) {
+      state = 'missed';
+      missed28++;
+    }
+
+    last28DaysMatrix.push({ date: dk, state });
   }
 
-  let checkKey = shiftBioKey(todayKey, -1);
+  const denom = completed28 + missed28;
+  const completionRate28d = denom > 0 ? Math.round((completed28 / denom) * 100) : 0;
+
+  // 2. Chuỗi hiện tại (currentStreak) & Kỷ lục (bestStreak)
+  let currentStreak = 0;
+  const todayStatus = getHabitLogStatus(logsMap[`${todayKey}_${habit.id}`]);
+  if (todayStatus === 'completed') currentStreak = 1;
+
+  let backKey = shiftBioKey(todayKey, -1);
   for (let i = 0; i < 365; i++) {
-    const log = logsMap[`${checkKey}_${habit.id}`];
-    if (log && !log.deleted && log.completed) {
-      streak++;
-      checkKey = shiftBioKey(checkKey, -1);
+    const st = getHabitLogStatus(logsMap[`${backKey}_${habit.id}`]);
+    if (st === 'completed') {
+      currentStreak++;
+      backKey = shiftBioKey(backKey, -1);
       continue;
     }
-    // Nếu ngày đó có áp dụng thói quen nhưng không hoàn thành -> dừng chuỗi
-    if (doesHabitApplyToDate({ ...habit, isActive: true }, checkKey)) {
-      break;
+    if (st === 'skipped' || !doesHabitApplyToDate(effectiveHabit, backKey)) {
+      if (backKey < createdKey) break;
+      backKey = shiftBioKey(backKey, -1);
+      continue;
     }
-    checkKey = shiftBioKey(checkKey, -1);
+    break;
   }
-  return streak;
+
+  // Tính bestStreak từ ngày tạo (hoặc tối đa 365 ngày) đến hôm nay
+  let bestStreak = currentStreak;
+  let running = 0;
+  let scanKey = createdKey < shiftBioKey(todayKey, -364) ? shiftBioKey(todayKey, -364) : createdKey;
+  while (scanKey <= todayKey) {
+    const st = getHabitLogStatus(logsMap[`${scanKey}_${habit.id}`]);
+    if (st === 'completed') {
+      running++;
+      if (running > bestStreak) bestStreak = running;
+    } else if (st !== 'skipped' && doesHabitApplyToDate(effectiveHabit, scanKey) && scanKey < todayKey) {
+      running = 0;
+    }
+    scanKey = shiftBioKey(scanKey, 1);
+  }
+
+  return {
+    habitId: habit.id,
+    currentStreak,
+    bestStreak,
+    completionRate28d,
+    last28DaysMatrix
+  };
 }
 
 function selectDate(bioKey) {
@@ -738,6 +832,21 @@ function formatHabitFrequencyLabel(habit) {
   return 'Mỗi ngày';
 }
 
+function selectHabitTimePill(btn) {
+  if (!btn) return;
+  document.querySelectorAll('#habitTimePills .filter-chip').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  selectedNewHabitTime = btn.getAttribute('data-time') || 'anytime';
+}
+
+function quickAddHabit(title, timeOfDay) {
+  const inp = document.getElementById('newHabitInput');
+  if (inp) inp.value = title;
+  const pill = document.querySelector(`#habitTimePills .filter-chip[data-time="${timeOfDay}"]`);
+  if (pill) selectHabitTimePill(pill);
+  addHabitTemplate();
+}
+
 function toggleHabitCustomDaysUI() {
   const freqEl = document.getElementById('newHabitFreq');
   const rowEl = document.getElementById('habitCustomDaysRow');
@@ -758,8 +867,10 @@ function addHabitTemplate() {
   if (!title) return;
 
   const frequency = freqEl.value || 'daily';
-  let customDays = [];
-  if (frequency === 'custom') {
+  let customDays = [0, 1, 2, 3, 4, 5, 6];
+  if (frequency === 'weekdays') customDays = [1, 2, 3, 4, 5];
+  else if (frequency === 'weekends') customDays = [0, 6];
+  else if (frequency === 'custom') {
     customDays = Array.from(document.querySelectorAll('#habitCustomDaysRow .habit-day-btn.active'))
       .map(btn => Number(btn.getAttribute('data-day')))
       .filter(n => !isNaN(n));
@@ -774,15 +885,17 @@ function addHabitTemplate() {
 
   const now = Date.now();
   const id = LockInSync.generateId('habit');
-  const existingCount = getActiveHabits().length;
+  const activeHabits = getActiveHabits();
+  const maxOrder = activeHabits.reduce((max, h) => Math.max(max, Number(h.order) || 0), -1);
   const habit = {
     id,
     title,
     category: '',
+    timeOfDay: selectedNewHabitTime || 'anytime',
     frequency,
     customDays,
     isActive: true,
-    order: existingCount,
+    order: maxOrder + 1,
     createdAt: now,
     updatedAt: now,
     deleted: false
@@ -793,6 +906,32 @@ function addHabitTemplate() {
   renderAll();
   LockInSync.patchChanges({
     [`habits/${id}`]: habit
+  });
+}
+
+function moveHabitOrder(habitId, delta) {
+  const habits = getActiveHabits();
+  const idx = habits.findIndex(h => h.id === habitId);
+  const swapIdx = idx + delta;
+  if (idx < 0 || swapIdx < 0 || swapIdx >= habits.length) return;
+
+  const now = Date.now();
+  // Chuẩn hóa lại toàn bộ chỉ số order trước khi hoán đổi
+  habits.forEach((h, i) => { h.order = i; });
+  const a = habits[idx];
+  const b = habits[swapIdx];
+  const tmp = a.order;
+  a.order = b.order;
+  b.order = tmp;
+  a.updatedAt = now;
+  b.updatedAt = now;
+
+  renderAll();
+  LockInSync.patchChanges({
+    [`habits/${a.id}/order`]: a.order,
+    [`habits/${a.id}/updatedAt`]: now,
+    [`habits/${b.id}/order`]: b.order,
+    [`habits/${b.id}/updatedAt`]: now
   });
 }
 
@@ -852,7 +991,9 @@ function toggleDailyHabit(dateISO, habitId, titleSnapshot) {
   }
   const logId = `${dateISO}_${habitId}`;
   const existing = appData.habitLogs[logId];
-  const nextCompleted = !(existing && !existing.deleted && existing.completed);
+  const currentStatus = getHabitLogStatus(existing);
+  const nextStatus = currentStatus === 'completed' ? 'pending' : 'completed';
+  const nextCompleted = nextStatus === 'completed';
   const now = Date.now();
 
   const logEntry = {
@@ -860,6 +1001,7 @@ function toggleDailyHabit(dateISO, habitId, titleSnapshot) {
     date: dateISO,
     habitId,
     titleSnapshot: titleSnapshot || existing?.titleSnapshot || appData.habits?.[habitId]?.title || 'Thói quen',
+    status: nextStatus,
     completed: nextCompleted,
     updatedAt: now
   };
@@ -874,6 +1016,45 @@ function toggleDailyHabit(dateISO, habitId, titleSnapshot) {
   });
 }
 
+function toggleSkipDailyHabit(dateISO, habitId, titleSnapshot) {
+  if (!appData.habitLogs || typeof appData.habitLogs !== 'object') {
+    appData.habitLogs = {};
+  }
+  const logId = `${dateISO}_${habitId}`;
+  const existing = appData.habitLogs[logId];
+  const currentStatus = getHabitLogStatus(existing);
+  const nextStatus = currentStatus === 'skipped' ? 'pending' : 'skipped';
+  const now = Date.now();
+
+  const logEntry = {
+    id: logId,
+    date: dateISO,
+    habitId,
+    titleSnapshot: titleSnapshot || existing?.titleSnapshot || appData.habits?.[habitId]?.title || 'Thói quen',
+    status: nextStatus,
+    completed: false,
+    updatedAt: now
+  };
+
+  appData.habitLogs[logId] = logEntry;
+  renderAll();
+  LockInSync.patchChanges({
+    [`habitLogs/${logId}`]: logEntry
+  });
+}
+
+function getHeatmapTooltip(cell) {
+  const [, m, d] = cell.date.split('-');
+  const map = {
+    completed: 'Đã hoàn thành',
+    skipped: 'Tạm nghỉ bảo lưu chuỗi',
+    missed: 'Bỏ lỡ',
+    today_pending: 'Chờ thực hiện hôm nay',
+    unscheduled: 'Không có lịch'
+  };
+  return `${d}/${m}: ${map[cell.state] || ''}`;
+}
+
 function renderHabitsTab() {
   const listEl = document.getElementById('habitsManagerList');
   const badgeEl = document.getElementById('habitsTotalBadge');
@@ -883,30 +1064,51 @@ function renderHabitsTab() {
   if (badgeEl) badgeEl.textContent = `${habits.length} thói quen`;
 
   if (habits.length === 0) {
-    listEl.innerHTML = `<div class="forge-card" style="text-align:center; color:var(--muted); font-size:0.82rem;">Chưa có thói quen nào. Thêm thói quen ở trên để tự động đổ sang thẻ Hôm nay và tính Chuỗi đạt chuẩn!</div>`;
+    listEl.innerHTML = `<div class="forge-card" style="text-align:center; color:var(--muted); font-size:0.82rem;">Chưa có thói quen nào. Nhập tên hoặc chọn mẫu nhanh ở trên để bắt đầu!</div>`;
     return;
   }
 
-  listEl.innerHTML = habits.map(h => {
+  listEl.innerHTML = habits.map((h, idx) => {
     const safeId = escapeJsArg(h.id);
     const freqLabel = formatHabitFrequencyLabel(h);
-    const streak = calculateHabitStreak(h);
+    const timeLabel = HABIT_TIME_SHORT[h.timeOfDay || 'anytime'] || 'Linh hoạt';
+    const stats = calculateHabitIndividualStats(h);
+
     return `
       <div class="habit-card ${h.isActive ? '' : 'paused'}">
-        <div style="flex:1; min-width:0;">
-          <div style="font-weight:800; font-size:0.9rem; color:var(--text); word-break:break-word;">${escapeHTML(h.title)}</div>
-          <div class="habit-meta">
-            <span class="habit-badge">${escapeHTML(freqLabel)}</span>
-            <span class="habit-badge streak">Chuỗi: ${streak} ngày liên tiếp</span>
+        <div class="habit-card-top">
+          <div style="flex:1; min-width:0;">
+            <div style="font-weight:800; font-size:0.92rem; color:var(--text); word-break:break-word;">${escapeHTML(h.title)}</div>
+            <div class="habit-meta">
+              <span class="habit-badge time">${escapeHTML(timeLabel)}</span>
+              <span class="habit-badge">${escapeHTML(freqLabel)}</span>
+            </div>
+          </div>
+          <div class="habit-actions">
+            <button type="button" class="habit-order-btn" ${idx === 0 ? 'disabled' : ''} onclick="moveHabitOrder('${safeId}', -1)" title="Đưa lên trên">↑</button>
+            <button type="button" class="habit-order-btn" ${idx === habits.length - 1 ? 'disabled' : ''} onclick="moveHabitOrder('${safeId}', 1)" title="Đưa xuống dưới">↓</button>
+            <label class="habit-switch" title="${h.isActive ? 'Đang bật — bấm để tạm ngưng' : 'Đang tạm ngưng — bấm để bật lại'}">
+              <input type="checkbox" ${h.isActive ? 'checked' : ''} onchange="toggleHabitActive('${safeId}')"/>
+              <span class="habit-slider"></span>
+            </label>
+            <button type="button" class="filter-chip" style="padding:4px 7px; font-size:0.7rem;" onclick="editHabitTemplate('${safeId}')" title="Sửa tên">✎</button>
+            <button type="button" class="filter-chip" style="padding:4px 6px;" onclick="deleteHabitTemplate('${safeId}')" title="Xóa thói quen">${ICON_X}</button>
           </div>
         </div>
-        <div class="habit-actions">
-          <label class="habit-switch" title="${h.isActive ? 'Đang bật — bấm để tạm ngưng' : 'Đang tạm ngưng — bấm để bật lại'}">
-            <input type="checkbox" ${h.isActive ? 'checked' : ''} onchange="toggleHabitActive('${safeId}')"/>
-            <span class="habit-slider"></span>
-          </label>
-          <button type="button" class="filter-chip" style="padding:5px 8px;" onclick="editHabitTemplate('${safeId}')" title="Sửa tên">Sửa</button>
-          <button type="button" class="filter-chip" style="padding:5px 7px;" onclick="deleteHabitTemplate('${safeId}')" title="Xóa thói quen">${ICON_X}</button>
+
+        <div class="habit-stats-row">
+          <span class="habit-stat-pill">🔥 Chuỗi: ${stats.currentStreak} ngày</span>
+          <span class="habit-stat-pill">🏆 Kỷ lục: ${stats.bestStreak} ngày</span>
+          <span class="habit-stat-pill">📊 Đều đặn: ${stats.completionRate28d}%</span>
+        </div>
+
+        <div class="habit-heatmap" aria-label="Lưới nhiệt 28 ngày gần nhất">
+          ${stats.last28DaysMatrix.map(cell => {
+            const cls = cell.state === 'completed'
+              ? 'hm-completed'
+              : (cell.state === 'skipped' ? 'hm-skipped' : (cell.state === 'missed' ? 'hm-missed' : 'hm-neutral'));
+            return `<div class="hm-cell ${cls}" title="${escapeHTML(getHeatmapTooltip(cell))}"></div>`;
+          }).join('')}
         </div>
       </div>
     `;
@@ -926,33 +1128,52 @@ function renderDailyHabitsOnHome(todayKey) {
   }
 
   const habitsForDay = getHabitsForDate(selectedBioKey);
-  const doneCnt = habitsForDay.filter(h => h.completed).length;
+  const doneCnt = habitsForDay.filter(h => h.status === 'completed' || h.status === 'skipped').length;
   badgeEl.textContent = `${doneCnt} / ${habitsForDay.length} Xong`;
 
   if (habitsForDay.length === 0) {
-    listEl.innerHTML = `<div class="forge-card" style="text-align:center; color:var(--muted); font-size:0.8rem; padding:12px;">${selectedBioKey < todayKey ? 'Không có bản ghi thói quen nào trong ngày này.' : 'Chưa có thói quen nào được bật cho hôm nay. Hãy mở thẻ Thói quen để tạo!'}</div>`;
+    listEl.innerHTML = `<div class="forge-card" style="text-align:center; color:var(--muted); font-size:0.8rem; padding:12px;">${selectedBioKey < todayKey ? 'Không có bản ghi thói quen nào trong ngày này.' : 'Chưa có thói quen nào đến lịch hôm nay. Hãy mở thẻ Thói quen để tạo!'}</div>`;
     return;
   }
 
   const safeDate = escapeJsArg(selectedBioKey);
-  listEl.innerHTML = habitsForDay.map(h => {
-    const safeHabitId = escapeJsArg(h.habitId);
-    const safeTitle = escapeJsArg(h.title);
-    return `
-      <div class="goal-item habit-daily-item ${h.completed ? 'done' : ''}">
-        <div class="goal-left" onclick="toggleDailyHabit('${safeDate}', '${safeHabitId}', '${safeTitle}')">
-          <div class="goal-ring">${h.completed ? ICON_CHECK : ''}</div>
-          <div>
-            <div class="goal-text" style="font-weight:700; font-size:0.9rem;">${escapeHTML(h.title)}</div>
-            <div class="habit-daily-tag">
-              <svg class="ico ico-sm" style="width:11px;height:11px;" viewBox="0 0 24 24"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
-              <span>Thói quen tính chuỗi</span>
+  let html = '';
+
+  HABIT_TIME_ORDER.forEach(slot => {
+    const groupItems = habitsForDay.filter(h => (h.timeOfDay || 'anytime') === slot);
+    if (groupItems.length === 0) return;
+
+    html += `<div class="habit-time-group-hdr">${escapeHTML(HABIT_TIME_LABELS[slot])}</div>`;
+    html += groupItems.map(h => {
+      const safeHabitId = escapeJsArg(h.habitId);
+      const safeTitle = escapeJsArg(h.title);
+      const isDone = h.status === 'completed';
+      const isSkipped = h.status === 'skipped';
+
+      return `
+        <div class="goal-item habit-daily-item ${isDone ? 'done' : ''} ${isSkipped ? 'skipped' : ''}">
+          <div class="goal-left" onclick="toggleDailyHabit('${safeDate}', '${safeHabitId}', '${safeTitle}')">
+            <div class="goal-ring">${isDone ? ICON_CHECK : (isSkipped ? ICON_SHIELD : '')}</div>
+            <div>
+              <div class="goal-text" style="font-weight:700; font-size:0.9rem;">${escapeHTML(h.title)}</div>
+              <div class="habit-daily-tag">
+                ${isSkipped
+                  ? `${ICON_SHIELD}<span>Đã bảo lưu chuỗi hôm nay</span>`
+                  : `<svg class="ico ico-sm" style="width:11px;height:11px;" viewBox="0 0 24 24"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg><span>Thói quen tính chuỗi</span>`
+                }
+              </div>
             </div>
           </div>
+          <button type="button" class="habit-skip-btn ${isSkipped ? 'active' : ''}" onclick="toggleSkipDailyHabit('${safeDate}', '${safeHabitId}', '${safeTitle}')" title="Tạm nghỉ hôm nay nhưng vẫn bảo lưu chuỗi">
+            ${ICON_SHIELD}
+            <span>${isSkipped ? 'Đang bảo lưu' : 'Tạm nghỉ'}</span>
+          </button>
         </div>
-      </div>
-    `;
-  }).join('');
+      `;
+    }).join('');
+  });
+
+  listEl.innerHTML = html;
 }
 
 /* ==================== CALENDAR & HOME RENDER ==================== */
@@ -1028,7 +1249,7 @@ function renderAll() {
   const todayHabits = getHabitsForDate(todayKey);
   const [, selM, selD] = selectedBioKey.split('-');
 
-  const todayDone = todayGoals.filter(g => g.done).length + todayHabits.filter(h => h.completed).length;
+  const todayDone = todayGoals.filter(g => g.done).length + todayHabits.filter(h => h.status === 'completed' || h.status === 'skipped').length;
   const todayTotal = todayGoals.length + todayHabits.length;
   document.getElementById('headerCoreBadge').textContent = `${todayDone}/${todayTotal} xong`;
 
