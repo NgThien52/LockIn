@@ -8,10 +8,10 @@
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '1.2.0';
+  const APP_VERSION = '1.2.1';
   const GITHUB_API_LATEST = 'https://api.github.com/repos/NgThien52/LockIn/releases/latest';
-  const FALLBACK_VERSION_URL = 'https://github.com/NgThien52/LockIn/releases/latest/download/version.json';
-  const FALLBACK_ZIP_URL = 'https://github.com/NgThien52/LockIn/releases/latest/download/ota-bundle.zip';
+  const LATEST_OTA_ZIP_URL = 'https://github.com/NgThien52/LockIn/releases/latest/download/ota-bundle.zip';
+  const LATEST_WEB_ZIP_URL = 'https://github.com/NgThien52/LockIn/releases/latest/download/web-bundle.zip';
   const OTA_STATE_KEY = 'lockin_ota_state_v1';
 
   function cleanSemVer(ver) {
@@ -137,6 +137,20 @@
         headers: { Accept: 'application/vnd.github+json' },
         cache: 'no-store'
       });
+
+      if (res.status === 403 || res.status === 429) {
+        // Bị giới hạn lượt gọi GitHub API -> dùng đường dẫn chuẩn /releases/latest/download/
+        console.warn('[LockInOTA] GitHub API rate limit HTTP', res.status, '-> dùng fallback URL chuẩn');
+        return {
+          tagName: 'latest',
+          cleanVersion: APP_VERSION,
+          otaZipDownloadUrl: LATEST_OTA_ZIP_URL,
+          fallbackUrls: [LATEST_WEB_ZIP_URL],
+          rateLimited: true,
+          publishedAt: ''
+        };
+      }
+
       if (!res.ok) {
         throw new Error(`GitHub API HTTP ${res.status}`);
       }
@@ -158,10 +172,18 @@
         cleanVersion = cleanSemVer(verMatch[1]);
       }
 
+      const candidateUrls = [
+        LATEST_OTA_ZIP_URL,
+        zipAsset?.browser_download_url,
+        LATEST_WEB_ZIP_URL
+      ].filter((u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx);
+
       return {
         tagName,
         cleanVersion: cleanVersion || APP_VERSION,
-        otaZipDownloadUrl: zipAsset?.browser_download_url || FALLBACK_ZIP_URL,
+        otaZipDownloadUrl: candidateUrls[0],
+        fallbackUrls: candidateUrls.slice(1),
+        rateLimited: false,
         publishedAt: String(release?.published_at || '')
       };
     },
@@ -211,22 +233,33 @@
           return;
         }
 
-        // Bắt đầu tải gói OTA trên Android
+        // Bắt đầu tải gói OTA trên Android (thử lần lượt URL chuẩn và fallback)
         this.setState({
           installedVersion: installedVer,
           lastCheckedAt: Date.now(),
           statusMessage: `Đang tải bản cập nhật v${remote.cleanVersion}...`
         });
         this.showToast(`Đang tải bản cập nhật v${remote.cleanVersion}...`, 'info');
-        console.log('[LockInOTA] Downloading OTA bundle:', remote.otaZipDownloadUrl);
 
-        const bundle = await updater.download({
-          url: remote.otaZipDownloadUrl,
-          version: remote.cleanVersion
-        });
+        const urlsToTry = [remote.otaZipDownloadUrl, ...(remote.fallbackUrls || [])];
+        let bundle = null;
+        let lastErr = null;
+        for (const tryUrl of urlsToTry) {
+          try {
+            console.log('[LockInOTA] Downloading OTA bundle:', tryUrl);
+            bundle = await updater.download({
+              url: tryUrl,
+              version: remote.cleanVersion
+            });
+            if (bundle && bundle.id) break;
+          } catch (dlErr) {
+            console.warn('[LockInOTA] Download failed for', tryUrl, dlErr);
+            lastErr = dlErr;
+          }
+        }
 
         if (!bundle || !bundle.id) {
-          throw new Error('Không nhận được bundle.id sau khi tải');
+          throw lastErr || new Error('Không nhận được bundle.id sau khi tải');
         }
 
         this.setState({
