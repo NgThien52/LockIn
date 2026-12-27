@@ -1771,7 +1771,10 @@ function getExerciseHistorySummary(exerciseName, activeHistory, catalogExerciseI
         const maxWeightKg = Number(match.maxWeightKg) || 0;
         const bestReps = Number(match.bestRepsAtMaxWeight || match.bestReps)
           || (Array.isArray(match.sets) ? Math.max(0, ...match.sets.map(s => parseInt(s.reps, 10) || 0)) : 0);
-        found = { dateStr: shortDate, setsCount, maxWeightKg, bestReps };
+        const prevSets = Array.isArray(match.sets)
+          ? match.sets.map(s => ({ weightKg: Number(s.weightKg) || 0, reps: parseInt(s.reps, 10) || 0 }))
+          : [];
+        found = { dateStr: shortDate, setsCount, maxWeightKg, bestReps, prevSets };
       }
     } else if (Array.isArray(h.items)) {
       const match = h.items.find(it => needle && String(it.name || '').trim().toLowerCase() === needle);
@@ -1779,7 +1782,8 @@ function getExerciseHistorySummary(exerciseName, activeHistory, catalogExerciseI
         const parts = String(match.reps || '').split('/').map(v => parseInt(v.trim(), 10)).filter(n => !isNaN(n));
         const maxWeightKg = parseFloat(match.weight) || Number(match.maxWeightKg) || 0;
         const bestReps = Number(match.bestReps) || (parts.length > 0 ? Math.max(...parts) : 0);
-        found = { dateStr: shortDate, setsCount: parts.length || 1, maxWeightKg, bestReps };
+        const prevSets = parts.map(r => ({ weightKg: maxWeightKg, reps: r }));
+        found = { dateStr: shortDate, setsCount: parts.length || 1, maxWeightKg, bestReps, prevSets };
       }
     }
 
@@ -2143,26 +2147,21 @@ function ensureExerciseSets(ex) {
   return ex.sets;
 }
 
-function adjustWorkoutSetWeight(schId, sIdx, delta) {
-  ensureWorkoutData();
-  const sc = appData.workoutDaySchedules[schId];
-  const sets = ensureExerciseSets(sc);
-  const st = sets[sIdx];
-  if (!st) return;
-  st.weightKg = Math.max(0, Math.round(((Number(st.weightKg) || 0) + delta) * 10) / 10);
-  renderWorkoutTab();
-  saveWorkoutScheduleChange(sc, false);
-}
+let _woSetSaveTimer = null;
+let _lastWorkoutInputAt = 0;
 
-function adjustWorkoutSetReps(schId, sIdx, delta) {
-  ensureWorkoutData();
-  const sc = appData.workoutDaySchedules[schId];
-  const sets = ensureExerciseSets(sc);
-  const st = sets[sIdx];
-  if (!st) return;
-  st.reps = Math.max(0, (parseInt(st.reps, 10) || 0) + delta);
-  renderWorkoutTab();
-  saveWorkoutScheduleChange(sc, false);
+function debouncedSaveWorkoutSet(sc) {
+  if (!sc) return;
+  sc.updatedAt = Date.now();
+  _lastWorkoutInputAt = Date.now();
+  if (_woSetSaveTimer) clearTimeout(_woSetSaveTimer);
+  _woSetSaveTimer = setTimeout(() => {
+    _woSetSaveTimer = null;
+    LockInSync.saveLocalOnly(appData, false);
+    LockInSync.patchChanges({
+      [`workoutDaySchedules/${sc.id}`]: sc
+    }, { immediate: false });
+  }, 600);
 }
 
 function updateWorkoutSetField(schId, sIdx, field, val) {
@@ -2173,7 +2172,7 @@ function updateWorkoutSetField(schId, sIdx, field, val) {
   if (!st) return;
   const num = parseFloat(val);
   st[field] = isNaN(num) ? 0 : Math.max(0, num);
-  saveWorkoutScheduleChange(sc, false);
+  debouncedSaveWorkoutSet(sc);
 }
 
 function toggleWorkoutAccordion(schId) {
@@ -2181,16 +2180,34 @@ function toggleWorkoutAccordion(schId) {
   renderWorkoutTab();
 }
 
-function toggleWorkoutSetDone(schId, sIdx) {
+function toggleWorkoutSetDone(schId, sIdx, btnEl) {
   ensureWorkoutData();
   const sc = appData.workoutDaySchedules[schId];
   const sets = ensureExerciseSets(sc);
   const st = sets[sIdx];
   if (!st) return;
   st.done = !st.done;
+  _lastWorkoutInputAt = Date.now();
 
-  const allDone = sets.length > 0 && sets.every(s => s.done);
-  renderWorkoutTab();
+  const doneCount = sets.filter(s => s.done).length;
+  const allDone = sets.length > 0 && doneCount === sets.length;
+
+  // Cập nhật DOM tại chỗ để không làm giật màn hình
+  if (btnEl) {
+    btnEl.classList.toggle('done', st.done);
+    btnEl.innerHTML = st.done ? ICON_CHECK : '';
+    const itemEl = btnEl.closest('.wo-acc-item');
+    if (itemEl) {
+      itemEl.classList.toggle('all-done', allDone);
+      const progEl = itemEl.querySelector('.wo-acc-prog');
+      if (progEl) progEl.textContent = `${doneCount}/${sets.length}`;
+      const dotEl = itemEl.querySelector('.wo-acc-dot');
+      if (dotEl) dotEl.innerHTML = allDone ? ICON_CHECK : '';
+    }
+  } else {
+    renderWorkoutTab();
+  }
+
   saveWorkoutScheduleChange(sc, false);
 
   if (allDone) {
@@ -2198,7 +2215,6 @@ function toggleWorkoutSetDone(schId, sIdx) {
       const latestSc = appData.workoutDaySchedules[schId];
       const latestSets = latestSc && ensureExerciseSets(latestSc);
       if (latestSets && latestSets.length > 0 && latestSets.every(s => s.done)) {
-        // Tự động thu gọn bài đã xong và mở tiếp bài chưa hoàn thành kế tiếp
         const dowList = getWorkoutSchedulesForDow(selectedWoDow);
         const curIdx = dowList.findIndex(item => item.id === schId);
         const nextPending = dowList.slice(curIdx + 1).find(item => !ensureExerciseSets(item).every(s => s.done))
@@ -2673,12 +2689,8 @@ function renderWorkoutTab() {
           const doneCount = sets.filter(s => s.done).length;
           const allDone = sets.length > 0 && doneCount === sets.length;
           const isOpen = expandedWoScheduleId === sc.id;
-          const advice = getProgressiveAdvice(sc, activeHistory);
-          const { lastSession, personalRecord } = getExerciseHistorySummary(sc.exerciseName, activeHistory, sc.catalogExerciseId);
-
-          const quickRef = lastSession
-            ? `Trước: ${lastSession.maxWeightKg}kg×${lastSession.bestReps || '-'}`
-            : (personalRecord ? `PR: ${personalRecord.maxWeightKg}kg×${personalRecord.bestReps || '-'}` : 'Chưa có kỷ lục');
+          const { lastSession } = getExerciseHistorySummary(sc.exerciseName, activeHistory, sc.catalogExerciseId);
+          const prevSets = (lastSession && Array.isArray(lastSession.prevSets)) ? lastSession.prevSets : [];
 
           return `
             <div class="wo-acc-item ${isOpen ? 'open' : ''} ${allDone ? 'all-done' : ''}" data-wsch-id="${escapeHTML(sc.id)}">
@@ -2687,11 +2699,10 @@ function renderWorkoutTab() {
                   <div class="wo-acc-dot">${allDone ? ICON_CHECK : ''}</div>
                   <div class="wo-acc-title-wrap">
                     <div class="wo-acc-name">${escapeHTML(sc.exerciseName)}</div>
-                    <div class="wo-acc-sub">${escapeHTML(quickRef)}</div>
                   </div>
                 </div>
                 <div class="wo-acc-right">
-                  <span class="wo-acc-prog">${doneCount}/${sets.length} hiệp</span>
+                  <span class="wo-acc-prog">${doneCount}/${sets.length}</span>
                   <span style="font-size:0.74rem; color:var(--muted);">${isOpen ? '▴' : '▾'}</span>
                   <button type="button" style="background:none; border:none; color:var(--muted); cursor:pointer; padding:2px;" onclick="event.stopPropagation(); deleteWorkoutExercise('${safeSchId}')" title="Gỡ khỏi ${dowLabel}">${ICON_X}</button>
                 </div>
@@ -2699,40 +2710,30 @@ function renderWorkoutTab() {
 
               ${isOpen ? `
                 <div class="wo-acc-body">
-                  <div style="padding:7px 0 6px;">
-                    ${lastSession ? `
-                      <div>
-                        <span class="wo-prev-badge">🕒 Buổi trước${lastSession.dateStr ? ' (' + escapeHTML(lastSession.dateStr) + ')' : ''}: ${lastSession.setsCount} hiệp • Cao nhất ${lastSession.maxWeightKg}kg × ${lastSession.bestReps || '-'} lần</span>
-                        ${personalRecord ? `<span class="wo-pr-badge">🏆 Kỷ lục (PR): ${personalRecord.maxWeightKg}kg × ${personalRecord.bestReps || '-'} lần</span>` : ''}
-                      </div>
-                    ` : `<div class="wo-empty-prev">Chưa có kỷ lục trước — Nhập tạ/số lần và bấm "Chốt buổi tập" để lưu mốc đầu tiên</div>`}
-                    ${advice.targetText ? `<div class="wo-target-badge">${escapeHTML(advice.targetText)}</div>` : ''}
-                    ${advice.isPlateau ? `<div class="wo-plateau-badge">⚠ Chững 3 buổi • Tăng +2.5kg hoặc +1–2 lần</div>` : ''}
-                  </div>
-
                   <div class="wo-set-header">
                     <div></div>
-                    <div>TẠ (KG)</div>
-                    <div>LẦN (REPS)</div>
+                    <div class="wo-col-prev">TẠ CŨ</div>
+                    <div class="wo-col-prev">REP CŨ</div>
+                    <div class="wo-col-kg">TẠ (KG)</div>
+                    <div class="wo-col-rep">REP</div>
                     <div>XONG</div>
                   </div>
 
-                  ${sets.map((st, sIdx) => `
-                    <div class="wo-set-row">
-                      <div class="wo-set-num">H${sIdx + 1}</div>
-                      <div class="wo-stepper">
-                        <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetWeight('${safeSchId}',${sIdx},-2.5)">−</button>
-                        <input type="number" inputmode="decimal" step="0.5" class="wo-step-input w" value="${Number(st.weightKg) || 0}" onchange="updateWorkoutSetField('${safeSchId}',${sIdx},'weightKg',this.value)" aria-label="Mức tạ (kg)"/>
-                        <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetWeight('${safeSchId}',${sIdx},2.5)">+</button>
+                  ${sets.map((st, sIdx) => {
+                    const prevSet = prevSets[sIdx] || null;
+                    const prevKgText = prevSet ? String(prevSet.weightKg) : '-';
+                    const prevRepText = prevSet ? String(prevSet.reps) : '-';
+                    return `
+                      <div class="wo-set-row">
+                        <div class="wo-set-num">H${sIdx + 1}</div>
+                        <div class="wo-prev-cell">${escapeHTML(prevKgText)}</div>
+                        <div class="wo-prev-cell">${escapeHTML(prevRepText)}</div>
+                        <input type="number" inputmode="decimal" step="0.5" class="wo-direct-input w" value="${Number(st.weightKg) || 0}" onfocus="this.select()" oninput="updateWorkoutSetField('${safeSchId}',${sIdx},'weightKg',this.value)" onchange="updateWorkoutSetField('${safeSchId}',${sIdx},'weightKg',this.value)" aria-label="Mức tạ (kg)"/>
+                        <input type="number" inputmode="numeric" class="wo-direct-input" value="${parseInt(st.reps, 10) || 0}" onfocus="this.select()" oninput="updateWorkoutSetField('${safeSchId}',${sIdx},'reps',this.value)" onchange="updateWorkoutSetField('${safeSchId}',${sIdx},'reps',this.value)" aria-label="Số lần (reps)"/>
+                        <button type="button" class="wo-set-check ${st.done ? 'done' : ''}" onclick="toggleWorkoutSetDone('${safeSchId}',${sIdx},this)" aria-label="Hoàn thành hiệp">${st.done ? ICON_CHECK : ''}</button>
                       </div>
-                      <div class="wo-stepper">
-                        <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetReps('${safeSchId}',${sIdx},-1)">−</button>
-                        <input type="number" inputmode="numeric" class="wo-step-input" value="${parseInt(st.reps, 10) || 0}" onchange="updateWorkoutSetField('${safeSchId}',${sIdx},'reps',this.value)" aria-label="Số lần (reps)"/>
-                        <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetReps('${safeSchId}',${sIdx},1)">+</button>
-                      </div>
-                      <button type="button" class="wo-set-check ${st.done ? 'done' : ''}" onclick="toggleWorkoutSetDone('${safeSchId}',${sIdx})" aria-label="Hoàn thành hiệp">${st.done ? ICON_CHECK : ''}</button>
-                    </div>
-                  `).join('')}
+                    `;
+                  }).join('')}
 
                   <div class="wo-set-actions">
                     <button type="button" class="wo-link-action" onclick="addEmptyWorkoutSet('${safeSchId}')">+ Thêm hiệp</button>
@@ -3255,6 +3256,9 @@ function setupNativeAndroidBackButton() {
       // Chống nháy giao diện khi đang nhập liệu
       const activeTag = document.activeElement && document.activeElement.tagName;
       if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') {
+        return;
+      }
+      if (Date.now() - _lastWorkoutInputAt < 2500 && document.getElementById('tab-workout')?.classList.contains('active')) {
         return;
       }
       loadSettingsUI();
