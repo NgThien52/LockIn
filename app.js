@@ -1865,6 +1865,13 @@ function updateWorkoutSetField(exId, sIdx, field, val) {
   saveWorkoutTemplateChange(tpl, false);
 }
 
+const woCollapsedMap = {};
+
+function toggleWorkoutExerciseCollapse(exId) {
+  woCollapsedMap[exId] = !woCollapsedMap[exId];
+  renderWorkoutTab();
+}
+
 function toggleWorkoutSetDone(exId, sIdx) {
   ensureWorkoutData();
   const tpl = appData.workoutTemplates[exId];
@@ -1872,8 +1879,25 @@ function toggleWorkoutSetDone(exId, sIdx) {
   const st = sets[sIdx];
   if (!st) return;
   st.done = !st.done;
+
+  const allDone = sets.length > 0 && sets.every(s => s.done);
+  if (!st.done) {
+    woCollapsedMap[exId] = false;
+  }
+
   renderWorkoutTab();
   saveWorkoutTemplateChange(tpl, false);
+
+  if (allDone) {
+    setTimeout(() => {
+      const latestTpl = appData.workoutTemplates[exId];
+      const latestSets = latestTpl && ensureExerciseSets(latestTpl);
+      if (latestSets && latestSets.length > 0 && latestSets.every(s => s.done)) {
+        woCollapsedMap[exId] = true;
+        renderWorkoutTab();
+      }
+    }, 350);
+  }
 }
 
 function addEmptyWorkoutSet(exId) {
@@ -2287,14 +2311,45 @@ function renderWorkoutTab() {
         ${grp.exercises.map(tpl => {
           const safeExId = escapeJsArg(tpl.id);
           const sets = ensureExerciseSets(tpl);
+          const allDone = sets.length > 0 && sets.every(s => s.done);
+          if (woCollapsedMap[tpl.id] === undefined && allDone) {
+            woCollapsedMap[tpl.id] = true;
+          }
+          const isCollapsed = Boolean(woCollapsedMap[tpl.id]);
+
+          const maxW = sets.reduce((mx, s) => Math.max(mx, Number(s.weightKg) || 0), 0);
+          const maxR = sets.reduce((mx, s) => Math.max(mx, parseInt(s.reps, 10) || 0), 0);
+          const currentSummary = `${sets.length} hiệp • Cao nhất ${maxW}kg × ${maxR} lần`;
+
+          if (isCollapsed) {
+            return `
+              <div class="wo-ex-card collapsed" data-wex-id="${escapeHTML(tpl.id)}">
+                <div class="wo-ex-collapsed-row" onclick="toggleWorkoutExerciseCollapse('${safeExId}')">
+                  <div class="wo-ex-collapsed-main">
+                    <span style="color:${allDone ? 'var(--green)' : 'var(--fire-bright)'}; font-weight:900;">${allDone ? '✓' : '•'}</span>
+                    <span class="wo-ex-title" style="font-size:0.86rem; white-space:nowrap;">${escapeHTML(tpl.exerciseName)}</span>
+                    <span class="wo-ex-collapsed-summary">— ${escapeHTML(currentSummary)}</span>
+                  </div>
+                  <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                    <span style="font-size:0.75rem; color:var(--muted);">▾</span>
+                    <button type="button" style="background:none; border:none; color:var(--muted); cursor:pointer; padding:2px;" onclick="event.stopPropagation(); deleteWorkoutExercise('${safeExId}')" title="Xóa bài tập">${ICON_X}</button>
+                  </div>
+                </div>
+              </div>
+            `;
+          }
+
           const advice = getProgressiveAdvice(tpl, activeHistory);
           const { lastSession, personalRecord } = getExerciseHistorySummary(tpl.exerciseName, activeHistory);
 
           return `
             <div class="wo-ex-card" data-wex-id="${escapeHTML(tpl.id)}">
               <div class="wo-ex-card-hdr">
-                <div style="flex:1; min-width:0;">
-                  <div class="wo-ex-title" style="font-size:0.88rem;">${escapeHTML(tpl.exerciseName)}</div>
+                <div style="flex:1; min-width:0; cursor:pointer;" onclick="toggleWorkoutExerciseCollapse('${safeExId}')" title="Bấm để thu gọn">
+                  <div class="wo-ex-title" style="font-size:0.86rem; display:flex; align-items:center; gap:6px;">
+                    <span>${escapeHTML(tpl.exerciseName)}</span>
+                    <span style="font-size:0.7rem; color:var(--muted);">▴</span>
+                  </div>
                   ${lastSession ? `
                     <div>
                       <span class="wo-prev-badge">🕒 Buổi trước${lastSession.dateStr ? ' (' + escapeHTML(lastSession.dateStr) + ')' : ''}: ${lastSession.setsCount} hiệp • Cao nhất ${lastSession.maxWeightKg}kg × ${lastSession.bestReps || '-'} lần</span>
@@ -2309,31 +2364,31 @@ function renderWorkoutTab() {
 
               <div class="wo-set-header">
                 <div></div>
-                <div>Mức tạ (kg)</div>
-                <div>Số lần (reps)</div>
-                <div>Xong</div>
+                <div>TẠ (KG)</div>
+                <div>LẦN (REPS)</div>
+                <div>XONG</div>
               </div>
 
               ${sets.map((st, sIdx) => `
                 <div class="wo-set-row">
                   <div class="wo-set-num">H${sIdx + 1}</div>
                   <div class="wo-stepper">
-                    <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetWeight('${safeExId}',${sIdx},-2.5)">-2.5</button>
-                    <input type="number" step="0.5" class="wo-step-input w" value="${Number(st.weightKg) || 0}" onchange="updateWorkoutSetField('${safeExId}',${sIdx},'weightKg',this.value)" aria-label="Mức tạ (kg)"/>
-                    <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetWeight('${safeExId}',${sIdx},2.5)">+2.5</button>
+                    <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetWeight('${safeExId}',${sIdx},-2.5)">−</button>
+                    <input type="number" inputmode="decimal" step="0.5" class="wo-step-input w" value="${Number(st.weightKg) || 0}" onchange="updateWorkoutSetField('${safeExId}',${sIdx},'weightKg',this.value)" aria-label="Mức tạ (kg)"/>
+                    <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetWeight('${safeExId}',${sIdx},2.5)">+</button>
                   </div>
                   <div class="wo-stepper">
-                    <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetReps('${safeExId}',${sIdx},-1)">-1</button>
-                    <input type="number" class="wo-step-input" value="${parseInt(st.reps, 10) || 0}" onchange="updateWorkoutSetField('${safeExId}',${sIdx},'reps',this.value)" aria-label="Số lần (reps)"/>
-                    <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetReps('${safeExId}',${sIdx},1)">+1</button>
+                    <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetReps('${safeExId}',${sIdx},-1)">−</button>
+                    <input type="number" inputmode="numeric" class="wo-step-input" value="${parseInt(st.reps, 10) || 0}" onchange="updateWorkoutSetField('${safeExId}',${sIdx},'reps',this.value)" aria-label="Số lần (reps)"/>
+                    <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetReps('${safeExId}',${sIdx},1)">+</button>
                   </div>
                   <button type="button" class="wo-set-check ${st.done ? 'done' : ''}" onclick="toggleWorkoutSetDone('${safeExId}',${sIdx})" aria-label="Hoàn thành hiệp">${st.done ? ICON_CHECK : ''}</button>
                 </div>
               `).join('')}
 
               <div class="wo-set-actions">
-                <button type="button" class="filter-chip" style="padding:6px 8px; font-size:0.7rem;" onclick="addEmptyWorkoutSet('${safeExId}')">+ Thêm hiệp trống</button>
-                <button type="button" class="filter-chip" style="padding:6px 8px; font-size:0.7rem; border-color:rgba(255,107,0,0.4); color:var(--fire-bright);" onclick="copyPrevWorkoutSet('${safeExId}')">⧉ Sao chép hiệp trên</button>
+                <button type="button" class="wo-link-action" onclick="addEmptyWorkoutSet('${safeExId}')">+ Thêm hiệp</button>
+                <button type="button" class="wo-link-action accent" onclick="copyPrevWorkoutSet('${safeExId}')">⧉ Nhân bản hiệp cuối</button>
               </div>
             </div>
           `;
