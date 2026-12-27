@@ -96,21 +96,40 @@ function getGoalCompletionRatio(ms) {
   return doneCnt / steps.length;
 }
 
+function isGoalCompleted(ms) {
+  const steps = getActiveSteps(ms);
+  return steps.length > 0 && steps.every(s => s.done);
+}
+
+function getGoalSortTier(ms) {
+  if (isGoalCompleted(ms)) return 2;
+  return parseIsoDateUtc(ms.deadline) !== null ? 0 : 1;
+}
+
 function sortGoalsByDeadline(list) {
   return [...list].sort((a, b) => {
-    const aTime = parseIsoDateUtc(a.deadline);
-    const bTime = parseIsoDateUtc(b.deadline);
+    const aTier = getGoalSortTier(a);
+    const bTier = getGoalSortTier(b);
+    if (aTier !== bTier) return aTier - bTier;
 
-    if (aTime !== null && bTime !== null) {
+    // Tầng 0: Chưa hoàn thành & có hạn chót (tăng dần theo deadline)
+    if (aTier === 0) {
+      const aTime = parseIsoDateUtc(a.deadline);
+      const bTime = parseIsoDateUtc(b.deadline);
       if (aTime !== bTime) return aTime - bTime;
       const aRatio = getGoalCompletionRatio(a);
       const bRatio = getGoalCompletionRatio(b);
       if (aRatio !== bRatio) return aRatio - bRatio;
       return (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0);
     }
-    if (aTime !== null) return -1;
-    if (bTime !== null) return 1;
-    return (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0);
+
+    // Tầng 1: Chưa hoàn thành & không đặt hạn chót (mới tạo lên trước)
+    if (aTier === 1) {
+      return (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0);
+    }
+
+    // Tầng 2: Đã hoàn thành 100% (mới hoàn thành gần nhất xếp trước)
+    return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
   });
 }
 
@@ -288,32 +307,37 @@ function renderSyncStatusUI(status, detail, lastSuccessAt) {
   const settingsPill = document.getElementById('settingsSyncBadge');
   const settingsLabel = document.getElementById('settingsSyncLabel');
 
-  let shortText = 'Lưu trên máy';
+  let desktopText = 'Lưu trên máy';
+  let mobileText = 'Lưu máy';
   let fullText = 'Lưu trên máy';
   let titleText = 'Chưa cấu hình Firebase URL — Dữ liệu đang lưu cục bộ trên thiết bị';
 
   if (status === 'synced') {
     const timeTag = formatSyncTimeLabel(lastSuccessAt || LockInSync.lastSuccessAt || appData?.meta?.lastSyncedAt);
-    shortText = timeTag ? `Đã đồng bộ tự động • ${timeTag}` : 'Đã đồng bộ tự động';
+    desktopText = timeTag ? `Đã đồng bộ tự động • ${timeTag}` : 'Đã đồng bộ tự động';
+    mobileText = 'Đã đồng bộ';
     fullText = timeTag ? `Đã đồng bộ tự động (${timeTag})` : 'Đã đồng bộ tự động';
     titleText = 'Dữ liệu đã đồng bộ tự động hai chiều với Firebase Realtime Database';
   } else if (status === 'syncing') {
-    shortText = 'Đang đồng bộ...';
+    desktopText = 'Đang đồng bộ...';
+    mobileText = 'Đang đồng bộ...';
     fullText = 'Đang đồng bộ...';
     titleText = 'Đang tự động gửi/nhận dữ liệu với đám mây';
   } else if (status === 'offline') {
-    shortText = 'Mất kết nối mạng';
+    desktopText = 'Mất kết nối mạng';
+    mobileText = 'Lưu tạm';
     fullText = detail || 'Thiết bị đang mất kết nối Internet';
     titleText = fullText;
   } else if (status === 'error') {
-    shortText = 'Lỗi kết nối Firebase';
+    desktopText = 'Lỗi kết nối Firebase';
+    mobileText = 'Lỗi đồng bộ';
     fullText = detail || 'Lỗi kết nối Firebase';
     titleText = fullText;
   }
 
   if (pill && label) {
     pill.className = `sync-pill ${status}`;
-    label.textContent = shortText;
+    label.innerHTML = `<span class="sync-label-full">${escapeHTML(desktopText)}</span><span class="sync-label-short">${escapeHTML(mobileText)}</span>`;
     pill.title = titleText;
   }
   if (settingsPill && settingsLabel) {
@@ -656,11 +680,12 @@ function renderMilestonesAndStats() {
     const total = steps.length;
     const doneCnt = steps.filter(s => s.done).length;
     const pct = total > 0 ? Math.round((doneCnt / total) * 100) : 0;
+    const isDoneAll = total > 0 && doneCnt === total;
     const dlBadge = getDeadlineBadgeHTML(ms, pct, todayKey);
     const safeMsId = escapeJsArg(ms.id);
 
     return `
-      <div class="ms-card">
+      <div class="ms-card ${isDoneAll ? 'ms-done-all' : ''}">
         <div class="ms-header">
           <div>
             <div class="ms-title">${escapeHTML(ms.title)}</div>

@@ -47,12 +47,14 @@ body {
 .container { max-width: 540px; margin: 0 auto; padding: 14px; }
 
 header {
-  display: flex; justify-content: space-between; align-items: center; gap: 8px;
-  padding: calc(12px + env(safe-area-inset-top, 0px)) 14px 12px;
+  display: flex; justify-content: space-between; align-items: center; gap: 6px;
+  padding: calc(12px + env(safe-area-inset-top, 0px)) 12px 12px;
   background: rgba(38, 42, 51, 0.94);
   backdrop-filter: blur(12px);
   position: sticky; top: 0; z-index: 50;
   border-bottom: 1px solid var(--border);
+  max-width: 100%;
+  overflow: hidden;
 }
 .brand {
   display: flex; align-items: center; gap: 9px;
@@ -137,9 +139,26 @@ header {
   50% { opacity: 0.4; transform: scale(0.8); }
 }
 
-@media (max-width: 420px) {
+.sync-label-short { display: none; }
+.sync-label-full { display: inline; }
+
+@media (max-width: 639px) {
+  .sync-label-full { display: none; }
+  .sync-label-short { display: inline; }
+}
+
+@media (max-width: 480px) {
+  .brand { font-size: 0.95rem; gap: 7px; }
+  .brand img { width: 26px; height: 26px; }
+  .header-right { gap: 6px; }
+  .total-pill,
+  .sync-pill {
+    white-space: nowrap;
+    flex-shrink: 0;
+    font-size: 12px;
+    padding: 4px 8px;
+  }
   .total-pill .pill-prefix { display: none; }
-  .sync-pill { padding: 5px 8px; font-size: 0.68rem; }
 }
 
 /* Daily Quote Card */
@@ -335,6 +354,10 @@ header {
 .ms-card {
   background: var(--surface); border: 1px solid var(--border);
   border-radius: var(--radius-lg); padding: 14px; margin-bottom: 12px;
+  transition: opacity 0.2s ease;
+}
+.ms-card.ms-done-all {
+  opacity: 0.78;
 }
 .ms-header {
   display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;
