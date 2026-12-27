@@ -8,7 +8,7 @@
 (function (global) {
   'use strict';
 
-  const APP_VERSION = '1.2.2';
+  const APP_VERSION = '1.2.3';
   const GITHUB_API_LATEST = 'https://api.github.com/repos/NgThien52/LockIn/releases/latest';
   const LATEST_OTA_ZIP_URL = 'https://github.com/NgThien52/LockIn/releases/latest/download/ota-bundle.zip';
   const LATEST_WEB_ZIP_URL = 'https://github.com/NgThien52/LockIn/releases/latest/download/web-bundle.zip';
@@ -160,9 +160,9 @@
       const releaseBody = String(release?.body || '');
       const assets = Array.isArray(release?.assets) ? release.assets : [];
 
-      const zipAsset = assets.find(a => a.name === 'ota-bundle.zip')
-        || assets.find(a => a.name === 'web-bundle.zip')
-        || assets.find(a => String(a.name || '').toLowerCase().endsWith('.zip'));
+      const zipAsset = assets.find(a => a.name === 'ota-bundle.zip' && Number(a.size) > 10240)
+        || assets.find(a => a.name === 'web-bundle.zip' && Number(a.size) > 10240)
+        || assets.find(a => String(a.name || '').toLowerCase().endsWith('.zip') && Number(a.size) > 10240);
 
       let cleanVersion = '';
       const verMatch = (tagName.match(/v?(\d+\.\d+\.\d+)/i))
@@ -172,17 +172,25 @@
         cleanVersion = cleanSemVer(verMatch[1]);
       }
 
-      const candidateUrls = [
-        LATEST_OTA_ZIP_URL,
-        zipAsset?.browser_download_url,
-        LATEST_WEB_ZIP_URL
-      ].filter((u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx);
+      // Trích xuất mã SHA-256 (bắt buộc với @capgo/capacitor-updater v7.54+)
+      let checksum = '';
+      const digestStr = String(zipAsset?.digest || '');
+      const digestMatch = digestStr.match(/sha256:([a-f0-9]{64})/i) || releaseBody.match(/sha256:\s*([a-f0-9]{64})/i);
+      if (digestMatch) {
+        checksum = digestMatch[1].toLowerCase();
+      }
+
+      const candidateUrls = zipAsset
+        ? [zipAsset.browser_download_url, LATEST_OTA_ZIP_URL, LATEST_WEB_ZIP_URL].filter((u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx)
+        : [];
 
       return {
         tagName,
         cleanVersion: cleanVersion || APP_VERSION,
-        otaZipDownloadUrl: candidateUrls[0],
+        hasZipAsset: Boolean(zipAsset),
+        otaZipDownloadUrl: candidateUrls[0] || '',
         fallbackUrls: candidateUrls.slice(1),
+        checksum,
         rateLimited: false,
         publishedAt: String(release?.published_at || '')
       };
@@ -233,7 +241,29 @@
           return;
         }
 
-        // Bắt đầu tải gói OTA trên Android (thử lần lượt URL chuẩn và fallback)
+        if (!remote.hasZipAsset || !remote.otaZipDownloadUrl) {
+          const msg = 'Bản phát hành mới chưa có gói cập nhật nhanh (ota-bundle.zip), vui lòng tải APK trực tiếp';
+          this.setState({
+            installedVersion: installedVer,
+            lastCheckedAt: Date.now(),
+            statusMessage: msg
+          });
+          if (manual) this.showToast(msg, 'err');
+          return;
+        }
+
+        if (!remote.checksum) {
+          const msg = 'Bản phát hành mới thiếu mã kiểm tra toàn vẹn (SHA-256), vui lòng tải APK trực tiếp';
+          this.setState({
+            installedVersion: installedVer,
+            lastCheckedAt: Date.now(),
+            statusMessage: msg
+          });
+          if (manual) this.showToast(msg, 'err');
+          return;
+        }
+
+        // Bắt đầu tải gói OTA trên Android (truyền đủ checksum SHA-256 bắt buộc của CapacitorUpdater v7.54+)
         this.setState({
           installedVersion: installedVer,
           lastCheckedAt: Date.now(),
@@ -246,10 +276,11 @@
         let lastErr = null;
         for (const tryUrl of urlsToTry) {
           try {
-            console.log('[LockInOTA] Downloading OTA bundle:', tryUrl);
+            console.log('[LockInOTA] Downloading OTA bundle:', tryUrl, 'sha256:', remote.checksum);
             bundle = await updater.download({
               url: tryUrl,
-              version: remote.cleanVersion
+              version: remote.cleanVersion,
+              checksum: remote.checksum
             });
             if (bundle && bundle.id) break;
           } catch (dlErr) {
@@ -265,9 +296,9 @@
         this.setState({
           installedVersion: remote.cleanVersion,
           lastCheckedAt: Date.now(),
-          statusMessage: `Đã tải bản cập nhật v${remote.cleanVersion} — Đang áp dụng...`
+          statusMessage: `Đã cập nhật lên v${remote.cleanVersion} — Đang khởi động lại giao diện...`
         });
-        this.showToast(`Đã tải bản cập nhật v${remote.cleanVersion} — Đang áp dụng...`, 'ok');
+        this.showToast(`Đã cập nhật lên v${remote.cleanVersion} — Đang khởi động lại giao diện...`, 'ok');
         console.log('[LockInOTA] Activating OTA bundle id:', bundle.id);
 
         await updater.set({ id: bundle.id });

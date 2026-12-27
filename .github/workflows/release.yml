@@ -78,14 +78,23 @@ jobs:
       - name: Package OTA bundle (ota-bundle.zip, web-bundle.zip & version.json)
         run: |
           (cd www && zip -r ../ota-bundle.zip .)
+          ZIP_SIZE=$(stat -c%s ota-bundle.zip)
+          echo "ota-bundle.zip size: ${ZIP_SIZE} bytes"
+          if [ "${ZIP_SIZE}" -le 10240 ]; then
+            echo "Error: ota-bundle.zip is too small (${ZIP_SIZE} bytes)"
+            exit 1
+          fi
           cp ota-bundle.zip web-bundle.zip
+          OTA_SHA256=$(sha256sum ota-bundle.zip | awk '{print $1}')
           PKG_VERSION=$(node -p "require('./package.json').version")
           echo "PKG_VERSION=${PKG_VERSION}" >> $GITHUB_ENV
+          echo "OTA_SHA256=${OTA_SHA256}" >> $GITHUB_ENV
           cat <<EOF > version.json
           {
             "version": "${PKG_VERSION}",
             "buildNumber": ${{ github.run_number }},
             "commit": "${{ github.sha }}",
+            "checksum": "${OTA_SHA256}",
             "url": "https://github.com/${{ github.repository }}/releases/latest/download/ota-bundle.zip"
           }
           EOF
@@ -121,7 +130,7 @@ jobs:
         with:
           tag_name: latest
           name: Lock In (v${{ env.PKG_VERSION }})
-          body: "Automated Web OTA & Android APK build for Lock In (com.ntt.lockin) — version:${{ env.PKG_VERSION }}"
+          body: "Automated Web OTA & Android APK build for Lock In (com.ntt.lockin) — version:${{ env.PKG_VERSION }} | sha256:${{ env.OTA_SHA256 }}"
           files: |
             LockIn.apk
             ota-bundle.zip
