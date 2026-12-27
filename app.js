@@ -536,116 +536,6 @@ function renderDailyQuote() {
   `;
 }
 
-function populateGoalLinkSelects() {
-  const activeGoals = getActiveMilestones().filter(ms => !isGoalCompleted(ms));
-  const optionsHtml = `<option value="">🎯 Gắn mục tiêu (Không bắt buộc)</option>` +
-    activeGoals.map(ms => `<option value="${escapeHTML(ms.id)}">🎯 ${escapeHTML(ms.title)}</option>`).join('');
-
-  const coreSel = document.getElementById('newCoreGoalSelect');
-  if (coreSel) {
-    const prev = coreSel.value;
-    coreSel.innerHTML = optionsHtml;
-    if (prev && activeGoals.some(ms => ms.id === prev)) {
-      coreSel.value = prev;
-    }
-    onCoreGoalSelectChange();
-  }
-
-  const habitSel = document.getElementById('newHabitGoalSelect');
-  if (habitSel) {
-    const prev = habitSel.value;
-    habitSel.innerHTML = optionsHtml;
-    if (prev && activeGoals.some(ms => ms.id === prev)) {
-      habitSel.value = prev;
-    }
-  }
-}
-
-function onCoreGoalSelectChange() {
-  const coreSel = document.getElementById('newCoreGoalSelect');
-  const stepSel = document.getElementById('newCoreStepSelect');
-  if (!coreSel || !stepSel) return;
-
-  const goalId = coreSel.value;
-  if (!goalId || !appData.milestones?.[goalId]) {
-    stepSel.style.display = 'none';
-    stepSel.innerHTML = `<option value="">-- Gắn chặng nhỏ (Tùy chọn) --</option>`;
-    return;
-  }
-
-  const pendingSteps = getActiveSteps(appData.milestones[goalId]).filter(st => !st.done);
-  if (pendingSteps.length === 0) {
-    stepSel.style.display = 'none';
-    stepSel.innerHTML = `<option value="">-- Gắn chặng nhỏ (Tùy chọn) --</option>`;
-    return;
-  }
-
-  const prevStep = stepSel.value;
-  stepSel.style.display = 'block';
-  stepSel.innerHTML = `<option value="">-- Gắn chặng nhỏ (Tùy chọn) --</option>` +
-    pendingSteps.map(st => `<option value="${escapeHTML(st.id)}">↳ ${escapeHTML(st.text)}</option>`).join('');
-  if (prevStep && pendingSteps.some(st => st.id === prevStep)) {
-    stepSel.value = prevStep;
-  }
-}
-
-function getGoalLinkLabelHTML(linkedGoalId, linkedMilestoneId) {
-  if (!linkedGoalId) return '';
-  const ms = appData.milestones?.[linkedGoalId];
-  if (!ms || ms.deleted) return '';
-  let label = `🎯 ${ms.title}`;
-  if (linkedMilestoneId && ms.steps?.[linkedMilestoneId] && !ms.steps[linkedMilestoneId].deleted) {
-    label += ` • ${ms.steps[linkedMilestoneId].text}`;
-  }
-  return `<div class="goal-link-badge">${escapeHTML(label)}</div>`;
-}
-
-function getGoalActionStats(ms) {
-  const todayKey = getBioDateKey();
-  const [ty, tm, td] = todayKey.split('-').map(Number);
-  const todayUtc = Date.UTC(ty, tm - 1, td);
-  let actionCount = 0;
-  let lastActionKey = '';
-
-  Object.keys(appData.days || {}).forEach(dk => {
-    const goals = appData.days[dk]?.goals;
-    if (!goals || typeof goals !== 'object') return;
-    Object.values(goals).forEach(t => {
-      if (t && !t.deleted && t.done && t.linkedGoalId === ms.id) {
-        actionCount++;
-        if (!lastActionKey || dk > lastActionKey) lastActionKey = dk;
-      }
-    });
-  });
-
-  const habitsMap = appData.habits || {};
-  Object.values(appData.habitLogs || {}).forEach(l => {
-    if (!l || l.deleted) return;
-    const status = getHabitLogStatus(l);
-    if (status === 'completed') {
-      const h = habitsMap[l.habitId];
-      if (h && !h.deleted && h.linkedGoalId === ms.id) {
-        actionCount++;
-        if (l.date && (!lastActionKey || l.date > lastActionKey)) lastActionKey = l.date;
-      }
-    }
-  });
-
-  let daysSinceLast = 0;
-  let lastLabel = 'Chưa có';
-  if (lastActionKey && /^\d{4}-\d{2}-\d{2}$/.test(lastActionKey)) {
-    const [ly, lm, ld] = lastActionKey.split('-').map(Number);
-    daysSinceLast = Math.max(0, Math.round((todayUtc - Date.UTC(ly, lm - 1, ld)) / 86400000));
-    lastLabel = daysSinceLast === 0 ? 'Hôm nay' : `${daysSinceLast} ngày trước`;
-  } else if (ms.createdAt) {
-    const createdKey = getBioDateKey(new Date(ms.createdAt));
-    const [cy, cm, cd] = createdKey.split('-').map(Number);
-    daysSinceLast = Math.max(0, Math.round((todayUtc - Date.UTC(cy, cm - 1, cd)) / 86400000));
-  }
-
-  return { actionCount, lastActionKey, lastLabel, daysSinceLast };
-}
-
 function syncTodoRemindersIfReady() {
   if (window.LockInNotifications && typeof window.LockInNotifications.syncTodayTodoReminders === 'function') {
     window.LockInNotifications.syncTodayTodoReminders(appData, getBioDateKey());
@@ -657,11 +547,6 @@ function addCoreGoal() {
   const input = document.getElementById('newCoreInput');
   const text = input.value.trim();
   if (!text) return;
-
-  const goalSel = document.getElementById('newCoreGoalSelect');
-  const stepSel = document.getElementById('newCoreStepSelect');
-  const linkedGoalId = goalSel ? goalSel.value : '';
-  const linkedMilestoneId = (linkedGoalId && stepSel && stepSel.style.display !== 'none') ? stepSel.value : '';
 
   const activeKey = selectedBioKey || getBioDateKey();
   const day = ensureDayRecord(activeKey);
@@ -676,8 +561,6 @@ function addCoreGoal() {
     updatedAt: now,
     deleted: false
   };
-  if (linkedGoalId) task.linkedGoalId = linkedGoalId;
-  if (linkedMilestoneId) task.linkedMilestoneId = linkedMilestoneId;
 
   day.goals[id] = task;
   lastAddedId = id;
@@ -699,26 +582,11 @@ function toggleCoreGoal(id) {
   g.done = !g.done;
   g.updatedAt = now;
 
-  const patches = {
-    [`days/${activeKey}/goals/${id}`]: g
-  };
-
-  // Nếu việc hôm nay gắn thẳng vào một chặng nhỏ của mục tiêu -> tự động hoàn thành chặng nhỏ đó
-  if (g.done && g.linkedGoalId && g.linkedMilestoneId) {
-    const ms = appData.milestones?.[g.linkedGoalId];
-    const st = ms?.steps?.[g.linkedMilestoneId];
-    if (ms && !ms.deleted && st && !st.deleted && !st.done) {
-      st.done = true;
-      st.updatedAt = now;
-      ms.updatedAt = now;
-      patches[`milestones/${g.linkedGoalId}/steps/${g.linkedMilestoneId}`] = st;
-      patches[`milestones/${g.linkedGoalId}/updatedAt`] = now;
-    }
-  }
-
   renderAll();
   syncTodoRemindersIfReady();
-  LockInSync.patchChanges(patches);
+  LockInSync.patchChanges({
+    [`days/${activeKey}/goals/${id}`]: g
+  });
 }
 
 function deleteCoreGoal(id) {
@@ -976,8 +844,6 @@ function renderMilestonesAndStats() {
     const safeMsId = escapeJsArg(ms.id);
 
     const isNew = lastAddedId === ms.id;
-    const actionStats = getGoalActionStats(ms);
-    const showNeglect = !isDoneAll && actionStats.daysSinceLast >= 5;
 
     return `
       <div class="ms-card ${isDoneAll ? 'ms-done-all' : ''} ${isNew ? 'anim-enter' : ''}" data-ms-id="${escapeHTML(ms.id)}">
@@ -985,8 +851,6 @@ function renderMilestonesAndStats() {
           <div>
             <div class="ms-title">${escapeHTML(ms.title)}</div>
             ${dlBadge}
-            <div class="ms-action-stats">⚡ Đã hành động: ${actionStats.actionCount} lượt • Gần nhất: ${escapeHTML(actionStats.lastLabel)}</div>
-            ${showNeglect ? `<div class="ms-neglect-pill">⚠️ Bỏ quên ${actionStats.daysSinceLast} ngày chưa có hành động</div>` : ''}
           </div>
           <div style="display:flex; align-items:center; gap:6px;">
             <span class="ms-pct">${doneCnt}/${total} (${pct}%)</span>
@@ -1086,9 +950,6 @@ function addHabitTemplate() {
     appData.habits = {};
   }
 
-  const goalSel = document.getElementById('newHabitGoalSelect');
-  const linkedGoalId = goalSel ? goalSel.value : '';
-
   const now = Date.now();
   const id = LockInSync.generateId('habit');
   const activeHabits = getActiveHabits();
@@ -1106,7 +967,6 @@ function addHabitTemplate() {
     updatedAt: now,
     deleted: false
   };
-  if (linkedGoalId) habit.linkedGoalId = linkedGoalId;
 
   appData.habits[id] = habit;
   lastAddedId = id;
@@ -1291,7 +1151,6 @@ function renderHabitsTab() {
         <div class="habit-card-top">
           <div style="flex:1; min-width:0;">
             <div style="font-weight:800; font-size:0.92rem; color:var(--text); word-break:break-word;">${escapeHTML(h.title)}</div>
-            ${getGoalLinkLabelHTML(h.linkedGoalId)}
             <div class="habit-meta">
               <span class="habit-badge time">${escapeHTML(timeLabel)}</span>
               <span class="habit-badge">${escapeHTML(freqLabel)}</span>
@@ -1369,7 +1228,6 @@ function renderDailyHabitsOnHome(todayKey) {
             <div class="goal-ring">${isDone ? ICON_CHECK : (isSkipped ? ICON_SHIELD : '')}</div>
             <div>
               <div class="goal-text" style="font-weight:700; font-size:0.9rem;">${escapeHTML(h.title)}</div>
-              ${getGoalLinkLabelHTML(appData.habits?.[h.habitId]?.linkedGoalId)}
               <div class="habit-daily-tag">
                 ${isSkipped
                   ? `${ICON_SHIELD}<span>Đã bảo lưu chuỗi hôm nay</span>`
@@ -1456,7 +1314,6 @@ function renderAll() {
 
   renderDailyQuote();
   renderMonthCalendar(todayKey);
-  populateGoalLinkSelects();
   renderDailyHabitsOnHome(todayKey);
 
   const viewGoals = getActiveGoalsForDay(selectedBioKey);
@@ -1483,10 +1340,7 @@ function renderAll() {
         <div class="goal-item ${g.done ? 'done' : ''} ${isNew ? 'anim-enter' : ''}" data-task-id="${escapeHTML(g.id)}">
           <div class="goal-left" onclick="toggleCoreGoal('${safeId}')">
             <div class="goal-ring">${g.done ? ICON_CHECK : ''}</div>
-            <div>
-              <div class="goal-text" style="font-weight:700; font-size:0.9rem;">${escapeHTML(g.text)}</div>
-              ${getGoalLinkLabelHTML(g.linkedGoalId, g.linkedMilestoneId)}
-            </div>
+            <div class="goal-text" style="font-weight:700; font-size:0.9rem;">${escapeHTML(g.text)}</div>
           </div>
           <button class="filter-chip" style="padding:6px 8px;" onclick="deleteCoreGoal('${safeId}')" aria-label="Xóa việc">${ICON_X}</button>
         </div>

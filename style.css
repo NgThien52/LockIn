@@ -1085,51 +1085,6 @@ button:active { transform: scale(0.96); }
   color: #fca5a5;
 }
 
-/* Goal Linking Badges & Neglect Warning */
-.goal-link-select-row {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 6px;
-}
-.goal-link-select {
-  margin-bottom: 0;
-  padding: 7px 10px;
-  font-size: 0.76rem;
-  color: var(--text-dim);
-}
-.goal-link-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 4px;
-  font-size: 0.66rem;
-  font-weight: 800;
-  color: var(--fire-bright);
-  background: rgba(255, 107, 0, 0.13);
-  border: 1px solid rgba(255, 107, 0, 0.3);
-  padding: 2px 7px;
-  border-radius: 99px;
-}
-.ms-action-stats {
-  font-size: 0.72rem;
-  font-weight: 700;
-  color: #6ee7b7;
-  margin-top: 5px;
-}
-.ms-neglect-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 5px;
-  font-size: 0.69rem;
-  font-weight: 800;
-  color: #fcd34d;
-  background: rgba(245, 158, 11, 0.15);
-  border: 1px solid rgba(245, 158, 11, 0.42);
-  padding: 3px 8px;
-  border-radius: 99px;
-}
-
 /* Reminder Settings Grid */
 .reminder-times-grid {
   display: grid;

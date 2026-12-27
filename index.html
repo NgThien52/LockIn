@@ -7,7 +7,7 @@
   <title>Lock In - Phát Triển Bản Thân</title>
   <link rel="icon" type="image/png" href="./logo.png" />
   <link rel="apple-touch-icon" href="./logo.png" />
-  <link rel="stylesheet" href="./style.css?v=1.5.2" />
+  <link rel="stylesheet" href="./style.css?v=1.5.3" />
 </head>
 <body>
 
@@ -83,19 +83,11 @@
     </div>
 
     <div style="margin-bottom:12px;">
-      <div style="display:flex; gap:8px; margin-bottom:6px;">
+      <div style="display:flex; gap:8px;">
         <input type="text" class="forge-input" style="margin-bottom:0;" id="newCoreInput" placeholder="Thêm việc ngắn hạn cần làm trong ngày..." onkeypress="if(event.key==='Enter') addCoreGoal()"/>
         <button class="filter-chip active" style="border-radius:14px; padding:0 16px;" onclick="addCoreGoal()" aria-label="Thêm việc cần làm">
           <svg class="ico ico-lg" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
         </button>
-      </div>
-      <div class="goal-link-select-row">
-        <select class="forge-input goal-link-select" id="newCoreGoalSelect" onchange="onCoreGoalSelectChange()">
-          <option value="">🎯 Gắn mục tiêu (Không bắt buộc)</option>
-        </select>
-        <select class="forge-input goal-link-select" id="newCoreStepSelect" style="display:none;">
-          <option value="">-- Gắn chặng nhỏ (Tùy chọn) --</option>
-        </select>
       </div>
     </div>
 
@@ -128,12 +120,6 @@
           <option value="custom">Chọn thứ cụ thể</option>
         </select>
         <button type="button" class="filter-chip active" style="border-radius:12px; padding:10px 14px;" onclick="addHabitTemplate()">Thêm thói quen</button>
-      </div>
-
-      <div style="margin-top:8px;">
-        <select class="forge-input goal-link-select" id="newHabitGoalSelect" style="margin-bottom:0;">
-          <option value="">🎯 Gắn mục tiêu (Không bắt buộc)</option>
-        </select>
       </div>
 
       <div id="habitCustomDaysRow" class="habit-custom-days" style="display:none;">
@@ -432,10 +418,10 @@
       <div class="ota-version-row">
         <div>
           <div style="font-size:0.8rem; font-weight:800; color:var(--text);">
-            Phiên bản ứng dụng: <span id="otaVersionLabel" style="color:var(--fire-bright);">v1.5.2</span>
+            Phiên bản ứng dụng: <span id="otaVersionLabel" style="color:var(--fire-bright);">v1.5.3</span>
           </div>
           <div id="otaStatusLabel" style="font-size:0.72rem; color:var(--muted); margin-top:3px;">
-            Đang dùng bản v1.5.2
+            Đang dùng bản v1.5.3
           </div>
         </div>
         <button type="button" class="filter-chip active" id="checkOtaBtn" style="padding:8px 12px;" onclick="LockInOTA.checkForUpdates(true)">
@@ -507,9 +493,9 @@
 </nav>
 
 <script src="./quotes.js"></script>
-<script src="./sync.js?v=1.5.2"></script>
-<script src="./notifications.js?v=1.5.2"></script>
-<script src="./ota-updater.js?v=1.5.2"></script>
-<script src="./app.js?v=1.5.2"></script>
+<script src="./sync.js?v=1.5.3"></script>
+<script src="./notifications.js?v=1.5.3"></script>
+<script src="./ota-updater.js?v=1.5.3"></script>
+<script src="./app.js?v=1.5.3"></script>
 </body>
 </html>
