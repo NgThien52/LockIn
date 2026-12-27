@@ -284,6 +284,7 @@
       id,
       muscleGroup: String(raw.muscleGroup || raw.muscle || 'Ngực'),
       name: String(raw.name || raw.exerciseName || '').trim(),
+      isBuiltIn: Boolean(raw.isBuiltIn),
       defaultSets: Math.max(1, parseInt(raw.defaultSets, 10) || 3),
       createdAt,
       updatedAt,

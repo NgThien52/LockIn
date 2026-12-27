@@ -1615,8 +1615,68 @@ function saveWoTimerSession() {
 }
 
 const WO_MUSCLE_GROUPS = ['Ngực', 'Lưng', 'Vai', 'Tay', 'Chân', 'Bụng'];
-let selectedWoMuscle = 'Ngực';
+const BUILT_IN_WORKOUT_CATALOG = [
+  // Ngực (5 bài)
+  { id: 'cat_chest_bench_press', muscleGroup: 'Ngực', name: 'Đẩy ngực ngang (Bench Press)' },
+  { id: 'cat_chest_incline_press', muscleGroup: 'Ngực', name: 'Đẩy ngực trên (Incline Press)' },
+  { id: 'cat_chest_fly', muscleGroup: 'Ngực', name: 'Ép ngực (Chest Fly)' },
+  { id: 'cat_chest_pushup', muscleGroup: 'Ngực', name: 'Hít đất (Push-up)' },
+  { id: 'cat_chest_dips', muscleGroup: 'Ngực', name: 'Xà kép tập ngực (Dips)' },
+  // Lưng (5 bài)
+  { id: 'cat_back_pullup', muscleGroup: 'Lưng', name: 'Kéo xà đơn (Pull-up)' },
+  { id: 'cat_back_lat_pulldown', muscleGroup: 'Lưng', name: 'Kéo cáp xô rộng tay (Lat Pulldown)' },
+  { id: 'cat_back_barbell_row', muscleGroup: 'Lưng', name: 'Chèo tạ đòn (Barbell Row)' },
+  { id: 'cat_back_seated_row', muscleGroup: 'Lưng', name: 'Kéo cáp ngồi (Seated Cable Row)' },
+  { id: 'cat_back_db_row', muscleGroup: 'Lưng', name: 'Kéo tạ đơn một tay (Dumbbell Row)' },
+  // Vai (4 bài)
+  { id: 'cat_shoulder_ohp', muscleGroup: 'Vai', name: 'Đẩy vai qua đầu (Overhead Press)' },
+  { id: 'cat_shoulder_lat_raise', muscleGroup: 'Vai', name: 'Dang tạ đơn vai giữa (Lateral Raise)' },
+  { id: 'cat_shoulder_front_raise', muscleGroup: 'Vai', name: 'Đưa tạ trước mặt (Front Raise)' },
+  { id: 'cat_shoulder_rear_fly', muscleGroup: 'Vai', name: 'Ép vai sau (Rear Delt Fly)' },
+  // Tay (4 bài)
+  { id: 'cat_arm_db_curl', muscleGroup: 'Tay', name: 'Cuốn tạ đơn tay trước (Dumbbell Curl)' },
+  { id: 'cat_arm_bb_curl', muscleGroup: 'Tay', name: 'Cuốn tạ đòn tay trước (Barbell Curl)' },
+  { id: 'cat_arm_tricep_pushdown', muscleGroup: 'Tay', name: 'Đẩy cáp tay sau (Tricep Pushdown)' },
+  { id: 'cat_arm_skull_crusher', muscleGroup: 'Tay', name: 'Nằm đẩy tạ tay sau (Skull Crusher)' },
+  // Chân (5 bài)
+  { id: 'cat_leg_squat', muscleGroup: 'Chân', name: 'Gánh tạ đòn (Squat)' },
+  { id: 'cat_leg_press', muscleGroup: 'Chân', name: 'Đạp đùi máy (Leg Press)' },
+  { id: 'cat_leg_curl', muscleGroup: 'Chân', name: 'Móc đùi sau (Leg Curl)' },
+  { id: 'cat_leg_ext', muscleGroup: 'Chân', name: 'Đá đùi trước (Leg Extension)' },
+  { id: 'cat_leg_calf', muscleGroup: 'Chân', name: 'Nhón bắp chân (Calf Raise)' },
+  // Bụng (4 bài)
+  { id: 'cat_abs_crunch', muscleGroup: 'Bụng', name: 'Gập bụng (Crunch)' },
+  { id: 'cat_abs_leg_raise', muscleGroup: 'Bụng', name: 'Nâng chân treo xà (Hanging Leg Raise)' },
+  { id: 'cat_abs_plank', muscleGroup: 'Bụng', name: 'Đo ván giữ thân (Plank)' },
+  { id: 'cat_abs_twist', muscleGroup: 'Bụng', name: 'Gập bụng xoay eo (Russian Twist)' }
+];
+
+let selectedModalMuscle = 'Ngực';
 let expandedWoScheduleId = null;
+
+function seedBuiltInWorkoutCatalog() {
+  ensureWorkoutData();
+  const now = Date.now();
+  let seededAny = false;
+  BUILT_IN_WORKOUT_CATALOG.forEach((item, idx) => {
+    if (!appData.workoutCatalog[item.id]) {
+      appData.workoutCatalog[item.id] = {
+        id: item.id,
+        muscleGroup: item.muscleGroup,
+        name: item.name,
+        isBuiltIn: true,
+        defaultSets: 3,
+        createdAt: 1700000000000 + idx,
+        updatedAt: now,
+        deleted: false
+      };
+      seededAny = true;
+    }
+  });
+  if (seededAny) {
+    LockInSync.saveLocalOnly(appData, false);
+  }
+}
 
 function ensureWorkoutData() {
   if (!appData.workoutCatalog || typeof appData.workoutCatalog !== 'object' || Array.isArray(appData.workoutCatalog)) {
@@ -1833,50 +1893,115 @@ function addCatalogItemToDowSchedule(catItem, dowKey, patchMap, existingList, ac
   return schItem;
 }
 
-function selectWorkoutMuscleGroup(muscleName, btn) {
-  selectedWoMuscle = muscleName || 'Ngực';
-  document.querySelectorAll('#woMuscleChips .filter-chip').forEach(b => b.classList.remove('active'));
-  if (btn) {
-    btn.classList.add('active');
+function getActiveMusclesForDow(dowKey) {
+  const groups = getGroupedWorkoutSchedulesForDow(dowKey);
+  return groups.map(g => g.muscle);
+}
+
+function toggleWorkoutMuscleForDay(muscleName) {
+  ensureWorkoutData();
+  const existingForDow = getWorkoutSchedulesForDow(selectedWoDow);
+  const matchingInDay = existingForDow.filter(
+    sc => String(sc.muscleGroup || '').trim().toUpperCase() === muscleName.toUpperCase()
+  );
+  const now = Date.now();
+  const patchMap = {};
+
+  if (matchingInDay.length > 0) {
+    // Tắt nhóm cơ này khỏi thứ đang chọn (xóa mềm dòng schedule, giữ nguyên kho gốc)
+    matchingInDay.forEach(sc => {
+      sc.deleted = true;
+      sc.deletedAt = now;
+      sc.updatedAt = now;
+      patchMap[`workoutDaySchedules/${sc.id}`] = sc;
+      if (expandedWoScheduleId === sc.id) expandedWoScheduleId = null;
+    });
   } else {
-    const foundBtn = document.querySelector(`#woMuscleChips .filter-chip[data-muscle="${selectedWoMuscle}"]`);
-    if (foundBtn) foundBtn.classList.add('active');
+    // Bật nhóm cơ này: nạp toàn bộ bài tập thuộc nhóm cơ từ Kho vào thứ đang chọn
+    const catalogItems = getActiveCatalogByMuscle(muscleName);
+    const activeHistory = getActiveWorkoutHistory();
+    catalogItems.forEach(cat => {
+      const added = addCatalogItemToDowSchedule(cat, selectedWoDow, patchMap, existingForDow, activeHistory);
+      if (added && !expandedWoScheduleId) expandedWoScheduleId = added.id;
+    });
   }
 
-  // Tự động nạp toàn bộ bài tập của nhóm cơ này trong Kho vào thứ đang chọn (bỏ qua bài đã có)
-  const catalogItems = getActiveCatalogByMuscle(selectedWoMuscle);
-  const existingForDow = getWorkoutSchedulesForDow(selectedWoDow);
-  const activeHistory = getActiveWorkoutHistory();
-  const patchMap = {};
-  let addedAny = false;
+  renderWorkoutTab();
+  if (Object.keys(patchMap).length > 0) {
+    LockInSync.saveLocalOnly(appData, false);
+    LockInSync.patchChanges(patchMap, { immediate: true });
+  }
+}
 
-  catalogItems.forEach(cat => {
-    const added = addCatalogItemToDowSchedule(cat, selectedWoDow, patchMap, existingForDow, activeHistory);
-    if (added) {
-      addedAny = true;
-      if (!expandedWoScheduleId) expandedWoScheduleId = added.id;
-    }
-  });
+function openWorkoutCatalogModal() {
+  const modal = document.getElementById('woCatalogModal');
+  if (!modal) return;
+  const activeMuscles = getActiveMusclesForDow(selectedWoDow);
+  if (activeMuscles.length > 0 && WO_MUSCLE_GROUPS.includes(activeMuscles[0])) {
+    selectedModalMuscle = activeMuscles[0];
+  }
+  modal.classList.add('open');
+  modal.setAttribute('aria-hidden', 'false');
+  renderWorkoutCatalogModal();
+}
+
+function closeWorkoutCatalogModal() {
+  const modal = document.getElementById('woCatalogModal');
+  if (!modal) return;
+  modal.classList.remove('open');
+  modal.setAttribute('aria-hidden', 'true');
+}
+
+function selectModalCatalogMuscle(muscleName) {
+  selectedModalMuscle = muscleName || 'Ngực';
+  renderWorkoutCatalogModal();
+}
+
+function toggleCatalogExerciseInDay(catId) {
+  ensureWorkoutData();
+  const catItem = appData.workoutCatalog[catId];
+  if (!catItem || catItem.deleted) return;
+
+  const existingForDow = getWorkoutSchedulesForDow(selectedWoDow);
+  const existingSch = existingForDow.find(sc =>
+    (sc.catalogExerciseId && sc.catalogExerciseId === catId) ||
+    String(sc.exerciseName || '').trim().toLowerCase() === catItem.name.trim().toLowerCase()
+  );
+
+  const patchMap = {};
+  if (existingSch) {
+    const now = Date.now();
+    existingSch.deleted = true;
+    existingSch.deletedAt = now;
+    existingSch.updatedAt = now;
+    patchMap[`workoutDaySchedules/${existingSch.id}`] = existingSch;
+    if (expandedWoScheduleId === existingSch.id) expandedWoScheduleId = null;
+  } else {
+    const activeHistory = getActiveWorkoutHistory();
+    const added = addCatalogItemToDowSchedule(catItem, selectedWoDow, patchMap, existingForDow, activeHistory);
+    if (added && !expandedWoScheduleId) expandedWoScheduleId = added.id;
+  }
 
   renderWorkoutTab();
-  if (addedAny) {
+  renderWorkoutCatalogModal();
+  if (Object.keys(patchMap).length > 0) {
     LockInSync.saveLocalOnly(appData, false);
     LockInSync.patchChanges(patchMap, { immediate: true });
   }
 }
 
 let _lastAddCatalogAt = 0;
-function addCatalogExercise() {
+function addCatalogExerciseFromModal() {
   const now = Date.now();
   if (now - _lastAddCatalogAt < 180) return;
   _lastAddCatalogAt = now;
 
   ensureWorkoutData();
-  const inp = document.getElementById('woCatalogInput');
+  const inp = document.getElementById('woModalNewExInput');
   const name = (inp?.value || '').trim();
   if (!name) return alert('Hãy nhập tên bài tập để lưu vào kho!');
 
-  const existingInCat = getActiveCatalogByMuscle(selectedWoMuscle).find(
+  const existingInCat = getActiveCatalogByMuscle(selectedModalMuscle).find(
     c => c.name.toLowerCase() === name.toLowerCase()
   );
 
@@ -1886,8 +2011,9 @@ function addCatalogExercise() {
     const catId = LockInSync.generateId('wcat');
     catItem = {
       id: catId,
-      muscleGroup: selectedWoMuscle,
+      muscleGroup: selectedModalMuscle,
       name,
+      isBuiltIn: false,
       defaultSets: 3,
       createdAt: now,
       updatedAt: now,
@@ -1906,24 +2032,9 @@ function addCatalogExercise() {
 
   if (inp) inp.value = '';
   renderWorkoutTab();
+  renderWorkoutCatalogModal();
   LockInSync.saveLocalOnly(appData, false);
   LockInSync.patchChanges(patchMap, { immediate: true });
-}
-
-function addSingleCatalogToDay(catId) {
-  ensureWorkoutData();
-  const catItem = appData.workoutCatalog[catId];
-  if (!catItem || catItem.deleted) return;
-  const existingForDow = getWorkoutSchedulesForDow(selectedWoDow);
-  const activeHistory = getActiveWorkoutHistory();
-  const patchMap = {};
-  const added = addCatalogItemToDowSchedule(catItem, selectedWoDow, patchMap, existingForDow, activeHistory);
-  if (added) {
-    expandedWoScheduleId = added.id;
-    renderWorkoutTab();
-    LockInSync.saveLocalOnly(appData, false);
-    LockInSync.patchChanges(patchMap, { immediate: true });
-  }
 }
 
 function deleteCatalogExercise(catId) {
@@ -1937,10 +2048,52 @@ function deleteCatalogExercise(catId) {
   catItem.updatedAt = now;
 
   renderWorkoutTab();
+  renderWorkoutCatalogModal();
   LockInSync.saveLocalOnly(appData, false);
   LockInSync.patchChanges({
     [`workoutCatalog/${catId}`]: catItem
   }, { immediate: true });
+}
+
+function renderWorkoutCatalogModal() {
+  const titleEl = document.getElementById('woModalTitle');
+  const listEl = document.getElementById('woModalCatalogList');
+  const inpEl = document.getElementById('woModalNewExInput');
+  const dowLabel = DOW_LIST.find(d => d.key === selectedWoDow)?.label || '';
+
+  if (titleEl) titleEl.textContent = `Chọn bài & Kho bài tập (${dowLabel})`;
+  if (inpEl) inpEl.placeholder = `+ Thêm tên bài tập mới vào nhóm ${selectedModalMuscle}...`;
+
+  document.querySelectorAll('#woModalMuscleTabs .filter-chip').forEach(btn => {
+    const m = btn.getAttribute('data-muscle');
+    btn.classList.toggle('active', m === selectedModalMuscle);
+  });
+
+  if (!listEl) return;
+  const catItems = getActiveCatalogByMuscle(selectedModalMuscle);
+  const dowSchedules = getWorkoutSchedulesForDow(selectedWoDow);
+
+  if (catItems.length === 0) {
+    listEl.innerHTML = `<div style="text-align:center; color:var(--muted); font-size:0.8rem; padding:16px;">Chưa có bài tập nào trong nhóm ${escapeHTML(selectedModalMuscle)}. Nhập tên bài bên dưới để thêm!</div>`;
+    return;
+  }
+
+  listEl.innerHTML = catItems.map(cat => {
+    const safeCatId = escapeJsArg(cat.id);
+    const isChecked = dowSchedules.some(sc =>
+      (sc.catalogExerciseId && sc.catalogExerciseId === cat.id) ||
+      String(sc.exerciseName || '').trim().toLowerCase() === cat.name.trim().toLowerCase()
+    );
+    return `
+      <div class="modal-cat-row ${isChecked ? 'checked' : ''}">
+        <div class="modal-cat-left" onclick="toggleCatalogExerciseInDay('${safeCatId}')">
+          <div class="ms-box" style="${isChecked ? 'background:var(--green); border-color:var(--green);' : ''}">${isChecked ? ICON_CHECK : ''}</div>
+          <span>${escapeHTML(cat.name)}</span>
+        </div>
+        <button type="button" style="background:none; border:none; color:var(--muted); cursor:pointer; padding:2px 4px;" onclick="deleteCatalogExercise('${safeCatId}')" title="Xóa khỏi kho">${ICON_X}</button>
+      </div>
+    `;
+  }).join('');
 }
 
 function ensureExerciseSets(ex) {
@@ -2411,39 +2564,6 @@ function renderHistorySnapshotTable(h) {
   return `<div style="font-size:0.75rem; color:var(--text-dim); margin-top:6px; line-height:1.5;">${escapeHTML((h.lines || []).join(' • '))}</div>`;
 }
 
-function renderWorkoutCatalogBox(dowSchedules) {
-  const titleEl = document.getElementById('woCatalogTitle');
-  const chipsEl = document.getElementById('woCatalogChips');
-  const inpEl = document.getElementById('woCatalogInput');
-  if (titleEl) titleEl.textContent = `Kho bài tập ${selectedWoMuscle}`;
-  if (inpEl) inpEl.placeholder = `Thêm bài mới vào kho ${selectedWoMuscle}...`;
-  if (!chipsEl) return;
-
-  const catList = getActiveCatalogByMuscle(selectedWoMuscle);
-  if (catList.length === 0) {
-    chipsEl.innerHTML = `<span style="font-size:0.72rem; color:var(--muted);">Chưa có bài nào trong kho ${escapeHTML(selectedWoMuscle)}. Nhập tên bài bên dưới để lưu!</span>`;
-    return;
-  }
-
-  chipsEl.innerHTML = catList.map(cat => {
-    const safeCatId = escapeJsArg(cat.id);
-    const inDay = dowSchedules.some(sc =>
-      (sc.catalogExerciseId && sc.catalogExerciseId === cat.id) ||
-      String(sc.exerciseName || '').toLowerCase() === cat.name.toLowerCase()
-    );
-    return `
-      <span class="wo-cat-chip ${inDay ? 'in-day' : ''}">
-        <span>${escapeHTML(cat.name)}</span>
-        ${inDay
-          ? `<span style="color:var(--green); font-size:0.7rem; font-weight:900;" title="Đã có trong ngày">✓</span>`
-          : `<button type="button" class="wo-cat-btn add" onclick="addSingleCatalogToDay('${safeCatId}')" title="Nạp vào ngày này">+</button>`
-        }
-        <button type="button" class="wo-cat-btn del" onclick="deleteCatalogExercise('${safeCatId}')" title="Xóa khỏi kho">×</button>
-      </span>
-    `;
-  }).join('');
-}
-
 function renderWorkoutTab() {
   const barEl = document.getElementById('woWeekBar');
   if (!barEl) return;
@@ -2453,7 +2573,12 @@ function renderWorkoutTab() {
 
   barEl.innerHTML = DOW_LIST.map(d => {
     const grps = getGroupedWorkoutSchedulesForDow(d.key);
-    const tag = grps.length > 0 ? grps.map(g => g.muscle).join('/') : 'Nghỉ';
+    let tag = 'Nghỉ';
+    if (grps.length === 1 || grps.length === 2) {
+      tag = grps.map(g => g.muscle).join('•');
+    } else if (grps.length > 2) {
+      tag = `${grps[0].muscle} +${grps.length - 1}`;
+    }
     const isAct = d.key === selectedWoDow;
     return `
       <div class="wo-dow-btn ${isAct ? 'active' : ''} ${grps.length > 0 ? 'has-plan' : ''}" onclick="selectWoDow('${d.key}')">
@@ -2464,7 +2589,13 @@ function renderWorkoutTab() {
   }).join('');
 
   const dowSchedules = getWorkoutSchedulesForDow(selectedWoDow);
-  renderWorkoutCatalogBox(dowSchedules);
+  const activeMusclesUpper = new Set(dowSchedules.map(sc => String(sc.muscleGroup || '').trim().toUpperCase()));
+  document.querySelectorAll('#woMuscleChips .filter-chip').forEach(btn => {
+    const m = String(btn.getAttribute('data-muscle') || '');
+    const isOn = activeMusclesUpper.has(m.toUpperCase());
+    btn.classList.toggle('active', isOn);
+    btn.textContent = isOn ? `✓ ${m}` : m;
+  });
 
   // Mặc định mở sẵn bài đầu tiên chưa hoàn thành nếu chưa có bài nào đang mở
   if (!expandedWoScheduleId || !dowSchedules.some(sc => sc.id === expandedWoScheduleId)) {
@@ -2477,7 +2608,7 @@ function renderWorkoutTab() {
   const bodyEl = document.getElementById('workoutScheduleBody');
 
   if (groups.length === 0) {
-    bodyEl.innerHTML = `<div class="forge-card" style="text-align:center; color:var(--muted); font-size:0.82rem;">${dowLabel} chưa có bài tập nào. Bấm vào một nhóm cơ ở trên để tự động nạp bài từ kho!</div>`;
+    bodyEl.innerHTML = `<div class="forge-card" style="text-align:center; color:var(--muted); font-size:0.82rem;">${dowLabel} chưa có bài tập nào. Bấm chọn 1 hoặc nhiều nhóm cơ ở trên (VD: Ngực, Vai, Tay) để nạp ngay bài tập chuẩn!</div>`;
   } else {
     bodyEl.innerHTML = groups.map(grp => `
       <div class="wo-sheet-card">
@@ -3076,13 +3207,15 @@ function setupNativeAndroidBackButton() {
         return;
       }
       loadSettingsUI();
+      seedBuiltInWorkoutCatalog();
       renderAll();
       syncTodoRemindersIfReady();
     }
   });
 
-  // Bước 1: Hiển thị nhanh từ bộ nhớ đệm cục bộ, chuẩn hóa & lưu cấu hình mặc định hợp lệ
+  // Bước 1: Hiển thị nhanh từ bộ nhớ đệm cục bộ, chuẩn hóa & nạp sẵn thư viện bài tập chuẩn
   appData = LockInSync.loadLocalData();
+  seedBuiltInWorkoutCatalog();
   LockInSync.saveLocalOnly(appData, false);
 
   const todayKey = getBioDateKey();

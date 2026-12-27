@@ -7,7 +7,7 @@
   <title>Lock In - Phát Triển Bản Thân</title>
   <link rel="icon" type="image/png" href="./logo.png" />
   <link rel="apple-touch-icon" href="./logo.png" />
-  <link rel="stylesheet" href="./style.css?v=1.4.0" />
+  <link rel="stylesheet" href="./style.css?v=1.5.0" />
 </head>
 <body>
 
@@ -197,25 +197,17 @@
     <div class="wo-week-bar" id="woWeekBar"></div>
 
     <div class="forge-card" style="padding:11px 12px; margin-bottom:10px;">
-      <div class="wo-muscle-chips" id="woMuscleChips">
-        <button type="button" class="filter-chip active" data-muscle="Ngực" onclick="selectWorkoutMuscleGroup('Ngực', this)">Ngực</button>
-        <button type="button" class="filter-chip" data-muscle="Lưng" onclick="selectWorkoutMuscleGroup('Lưng', this)">Lưng</button>
-        <button type="button" class="filter-chip" data-muscle="Vai" onclick="selectWorkoutMuscleGroup('Vai', this)">Vai</button>
-        <button type="button" class="filter-chip" data-muscle="Tay" onclick="selectWorkoutMuscleGroup('Tay', this)">Tay</button>
-        <button type="button" class="filter-chip" data-muscle="Chân" onclick="selectWorkoutMuscleGroup('Chân', this)">Chân</button>
-        <button type="button" class="filter-chip" data-muscle="Bụng" onclick="selectWorkoutMuscleGroup('Bụng', this)">Bụng</button>
+      <div class="wo-multi-hdr">
+        <span class="wo-multi-title">Nhóm cơ tập trong ngày (chọn 1 hoặc nhiều)</span>
+        <button type="button" class="wo-open-catalog-btn" onclick="openWorkoutCatalogModal()">⚙ Chọn bài / Kho bài tập</button>
       </div>
-
-      <div class="wo-catalog-box" id="woCatalogBox">
-        <div class="wo-catalog-hdr">
-          <span id="woCatalogTitle">Kho bài tập Ngực</span>
-          <span style="font-size:0.66rem; color:var(--muted);">Bấm nhóm cơ ở trên để tự nạp vào ngày</span>
-        </div>
-        <div class="wo-catalog-chips" id="woCatalogChips"></div>
-        <div style="display:flex; gap:6px; margin-top:8px;">
-          <input type="text" class="forge-input" style="margin-bottom:0; padding:7px 10px; font-size:0.78rem;" id="woCatalogInput" placeholder="Thêm bài mới vào kho Ngực..." onkeydown="if(event.key==='Enter'){ event.preventDefault(); addCatalogExercise(); }"/>
-          <button type="button" class="filter-chip active" style="border-radius:10px; padding:0 12px; font-size:0.74rem;" onclick="addCatalogExercise()">Lưu vào kho</button>
-        </div>
+      <div class="wo-muscle-chips" id="woMuscleChips">
+        <button type="button" class="filter-chip" data-muscle="Ngực" onclick="toggleWorkoutMuscleForDay('Ngực')">Ngực</button>
+        <button type="button" class="filter-chip" data-muscle="Lưng" onclick="toggleWorkoutMuscleForDay('Lưng')">Lưng</button>
+        <button type="button" class="filter-chip" data-muscle="Vai" onclick="toggleWorkoutMuscleForDay('Vai')">Vai</button>
+        <button type="button" class="filter-chip" data-muscle="Tay" onclick="toggleWorkoutMuscleForDay('Tay')">Tay</button>
+        <button type="button" class="filter-chip" data-muscle="Chân" onclick="toggleWorkoutMuscleForDay('Chân')">Chân</button>
+        <button type="button" class="filter-chip" data-muscle="Bụng" onclick="toggleWorkoutMuscleForDay('Bụng')">Bụng</button>
       </div>
     </div>
 
@@ -440,10 +432,10 @@
       <div class="ota-version-row">
         <div>
           <div style="font-size:0.8rem; font-weight:800; color:var(--text);">
-            Phiên bản ứng dụng: <span id="otaVersionLabel" style="color:var(--fire-bright);">v1.4.0</span>
+            Phiên bản ứng dụng: <span id="otaVersionLabel" style="color:var(--fire-bright);">v1.5.0</span>
           </div>
           <div id="otaStatusLabel" style="font-size:0.72rem; color:var(--muted); margin-top:3px;">
-            Đang dùng bản v1.4.0
+            Đang dùng bản v1.5.0
           </div>
         </div>
         <button type="button" class="filter-chip active" id="checkOtaBtn" style="padding:8px 12px;" onclick="LockInOTA.checkForUpdates(true)">
@@ -453,6 +445,28 @@
     </div>
   </div>
 
+</div>
+
+<div id="woCatalogModal" class="modal-overlay" aria-hidden="true" onclick="if(event.target===this) closeWorkoutCatalogModal()">
+  <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="woModalTitle">
+    <div class="modal-sheet-hdr">
+      <div id="woModalTitle" class="modal-sheet-title">Chọn bài & Kho bài tập</div>
+      <button type="button" class="modal-close-btn" onclick="closeWorkoutCatalogModal()" aria-label="Đóng hộp thoại">×</button>
+    </div>
+    <div class="wo-muscle-chips" id="woModalMuscleTabs" style="margin-bottom:10px;">
+      <button type="button" class="filter-chip active" data-muscle="Ngực" onclick="selectModalCatalogMuscle('Ngực')">Ngực</button>
+      <button type="button" class="filter-chip" data-muscle="Lưng" onclick="selectModalCatalogMuscle('Lưng')">Lưng</button>
+      <button type="button" class="filter-chip" data-muscle="Vai" onclick="selectModalCatalogMuscle('Vai')">Vai</button>
+      <button type="button" class="filter-chip" data-muscle="Tay" onclick="selectModalCatalogMuscle('Tay')">Tay</button>
+      <button type="button" class="filter-chip" data-muscle="Chân" onclick="selectModalCatalogMuscle('Chân')">Chân</button>
+      <button type="button" class="filter-chip" data-muscle="Bụng" onclick="selectModalCatalogMuscle('Bụng')">Bụng</button>
+    </div>
+    <div id="woModalCatalogList" class="modal-catalog-list"></div>
+    <div style="display:flex; gap:6px; margin-top:10px; padding-top:10px; border-top:1px solid var(--border);">
+      <input type="text" class="forge-input" style="margin-bottom:0; padding:8px 10px; font-size:0.78rem;" id="woModalNewExInput" placeholder="+ Thêm tên bài tập mới vào nhóm Ngực..." onkeydown="if(event.key==='Enter'){ event.preventDefault(); addCatalogExerciseFromModal(); }"/>
+      <button type="button" class="filter-chip active" style="border-radius:10px; padding:0 14px; font-size:0.75rem;" onclick="addCatalogExerciseFromModal()">Thêm</button>
+    </div>
+  </div>
 </div>
 
 <div id="otaToast" class="ota-toast" role="status" aria-live="polite"></div>
@@ -492,9 +506,9 @@
 </nav>
 
 <script src="./quotes.js"></script>
-<script src="./sync.js?v=1.4.0"></script>
-<script src="./notifications.js?v=1.4.0"></script>
-<script src="./ota-updater.js?v=1.4.0"></script>
-<script src="./app.js?v=1.4.0"></script>
+<script src="./sync.js?v=1.5.0"></script>
+<script src="./notifications.js?v=1.5.0"></script>
+<script src="./ota-updater.js?v=1.5.0"></script>
+<script src="./app.js?v=1.5.0"></script>
 </body>
 </html>
