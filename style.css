@@ -1091,6 +1091,55 @@ button:active { transform: scale(0.96); }
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
 }
+.noti-perm-badge {
+  margin-top: 10px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+}
+.noti-perm-badge.granted {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+.noti-perm-badge.prompt {
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.38);
+}
+.noti-perm-badge.denied {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.38);
+}
+.noti-perm-help {
+  margin-top: 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  font-size: 0.73rem;
+  line-height: 1.45;
+  color: #fecaca;
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+.noti-btn-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 10px;
+}
+.noti-btn-row .filter-chip {
+  min-width: 0;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.25;
+  font-size: 0.72rem;
+  padding: 9px 6px;
+}
 
 /* Workout v2.1: Muscle Chips, 1-Tap Sets, SVG Chart & Plateau Alert */
 .wo-muscle-chips {

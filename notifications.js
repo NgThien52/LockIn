@@ -9,6 +9,7 @@
   'use strict';
 
   const REMINDER_SETTINGS_KEY = 'lockin_todo_reminders_v1';
+  const CHANNEL_ID = 'lockin_daily_todos';
   const BASE_NOTIFICATION_ID = 9100;
   const TEST_NOTIFICATION_ID = 9199;
   const DEFAULT_TIMES = ['08:30', '14:30', '20:30'];
@@ -57,16 +58,50 @@
     }
   }
 
-  async function ensurePermission(plugin) {
-    if (!plugin) return false;
+  async function ensureNotificationChannel(plugin) {
+    if (!plugin || typeof plugin.createChannel !== 'function') return;
     try {
-      const perm = await plugin.checkPermissions();
-      if (perm?.display === 'granted') return true;
-      const req = await plugin.requestPermissions();
-      return req?.display === 'granted';
+      await plugin.createChannel({
+        id: CHANNEL_ID,
+        name: 'Nhắc việc cần làm hôm nay',
+        description: 'Thông báo nhắc các đầu việc ngắn hạn chưa hoàn thành trong ngày',
+        importance: 4,
+        visibility: 1
+      });
+    } catch (e) {
+      console.warn('[LockInNotify] Create channel error:', e);
+    }
+  }
+
+  async function ensureNotificationPermission(options = {}) {
+    const { promptUser = true } = options;
+    const plugin = getPlugin();
+    if (!isNativeAndroid() || !plugin) {
+      return { granted: false, state: 'unsupported' };
+    }
+
+    await ensureNotificationChannel(plugin);
+
+    try {
+      const status = await plugin.checkPermissions();
+      const displayState = status?.display || 'prompt';
+      if (displayState === 'granted') {
+        return { granted: true, state: 'granted' };
+      }
+
+      if (promptUser && (displayState === 'prompt' || displayState === 'prompt-with-rationale')) {
+        const req = await plugin.requestPermissions();
+        const afterState = req?.display || 'denied';
+        return {
+          granted: afterState === 'granted',
+          state: afterState
+        };
+      }
+
+      return { granted: false, state: displayState };
     } catch (e) {
       console.warn('[LockInNotify] Permission check error:', e);
-      return false;
+      return { granted: false, state: 'denied' };
     }
   }
 
@@ -81,6 +116,39 @@
     } catch (e) {
       console.warn('[LockInNotify] Cancel error:', e);
     }
+  }
+
+  function mapPermissionStatus(native, state) {
+    if (!native) {
+      return {
+        isNativeAndroid: false,
+        permissionState: 'unsupported',
+        statusLabelVi: 'Chế độ Web (Thông báo nhắc lịch hoạt động trên Android APK)',
+        canRequestPopup: false
+      };
+    }
+    if (state === 'granted') {
+      return {
+        isNativeAndroid: true,
+        permissionState: 'granted',
+        statusLabelVi: 'Đã cấp quyền thông báo trên điện thoại',
+        canRequestPopup: false
+      };
+    }
+    if (state === 'prompt' || state === 'prompt-with-rationale') {
+      return {
+        isNativeAndroid: true,
+        permissionState: state,
+        statusLabelVi: 'Chưa cấp quyền (Bấm nút bên dưới để cấp quyền)',
+        canRequestPopup: true
+      };
+    }
+    return {
+      isNativeAndroid: true,
+      permissionState: 'denied',
+      statusLabelVi: 'Đang bị hệ thống chặn (Cần bật trong Cài đặt điện thoại)',
+      canRequestPopup: false
+    };
   }
 
   const LockInNotifications = {
@@ -98,10 +166,58 @@
       saveSettings(this.settings);
     },
 
-    async syncTodayTodoReminders(appData, todayISO) {
+    async getPermissionStatus() {
+      const plugin = getPlugin();
+      if (!isNativeAndroid() || !plugin) {
+        return mapPermissionStatus(false, 'unsupported');
+      }
+      try {
+        const perm = await plugin.checkPermissions();
+        return mapPermissionStatus(true, perm?.display || 'prompt');
+      } catch (e) {
+        return mapPermissionStatus(true, 'denied');
+      }
+    },
+
+    async requestPermissionAndSync(appData, todayISO) {
+      const plugin = getPlugin();
+      if (!isNativeAndroid() || !plugin) {
+        alert('Tính năng cấp quyền thông báo Android chỉ hoạt động khi chạy trên ứng dụng LockIn Android APK.');
+        return await this.getPermissionStatus();
+      }
+      const res = await ensureNotificationPermission({ promptUser: true });
+      if (res.granted) {
+        await this.syncTodayTodoReminders(appData, todayISO);
+      } else if (res.state === 'denied') {
+        alert('Quyền thông báo đang bị khóa trong Cài đặt điện thoại. Hãy vào Cài đặt điện thoại → Ứng dụng → LockIn → Thông báo → Bật Cho phép thông báo.');
+      }
+      return await this.getPermissionStatus();
+    },
+
+    openAndroidNotificationSettings() {
+      try {
+        const appPlugin = global.Capacitor?.Plugins?.App;
+        if (appPlugin && typeof appPlugin.openSettings === 'function') {
+          appPlugin.openSettings();
+          return;
+        }
+      } catch (e) {}
+
+      try {
+        if (isNativeAndroid()) {
+          global.location.href = 'intent:#Intent;action=android.settings.APP_NOTIFICATION_SETTINGS;S.android.provider.extra.APP_PACKAGE=com.ntt.lockin;end';
+          return;
+        }
+      } catch (e) {}
+
+      alert('Hãy mở Cài đặt điện thoại → Ứng dụng → LockIn → Thông báo → Bật Cho phép thông báo.');
+    },
+
+    async syncTodayTodoReminders(appData, todayISO, options = {}) {
       const plugin = getPlugin();
       if (!isNativeAndroid() || !plugin) return;
 
+      await ensureNotificationChannel(plugin);
       await cancelScheduledReminders(plugin);
 
       if (!this.settings.enabled) return;
@@ -114,8 +230,8 @@
       // Quy tắc im lặng tuyệt đối: không có việc hoặc đã hoàn thành 100% -> hủy sạch lịch nhắc
       if (pendingTasks.length === 0) return;
 
-      const granted = await ensurePermission(plugin);
-      if (!granted) return;
+      const permRes = await ensureNotificationPermission({ promptUser: Boolean(options.promptUser) });
+      if (!permRes.granted) return;
 
       const now = new Date();
       const previewLines = pendingTasks
@@ -134,11 +250,12 @@
         if (fireAt.getTime() > now.getTime() + 15000) {
           notifications.push({
             id: BASE_NOTIFICATION_ID + idx,
+            channelId: CHANNEL_ID,
             title,
             body,
             schedule: { at: fireAt, allowWhileIdle: true },
             smallIcon: 'ic_launcher',
-            iconColor: '#ff6b00'
+            iconColor: '#F97316'
           });
         }
       });
@@ -158,31 +275,31 @@
         ? Object.values(dayGoals).filter(g => g && !g.deleted && !g.done)
         : [];
 
-      const title = pendingTasks.length > 0
-        ? `LockIn • Còn ${pendingTasks.length} việc cần làm hôm nay`
-        : 'LockIn • Thông báo thử nghiệm';
+      const title = 'LockIn • Đã kết nối thông báo thành công!';
       const body = pendingTasks.length > 0
-        ? pendingTasks.slice(0, 3).map(t => `• ${t.text}`).join('\n')
-        : 'Hệ thống nhắc việc hôm nay đã sẵn sàng! (Hiện tại bạn chưa có việc tồn đọng hôm nay).';
+        ? `Còn ${pendingTasks.length} việc hôm nay:\n` + pendingTasks.slice(0, 3).map(t => `• ${t.text}`).join('\n')
+        : 'Hệ thống nhắc việc hôm nay đã sẵn sàng! (Sẽ tự động im lặng khi không có việc tồn đọng).';
 
       const plugin = getPlugin();
       if (isNativeAndroid() && plugin) {
-        const granted = await ensurePermission(plugin);
-        if (!granted) {
-          alert('Ứng dụng chưa được cấp quyền Thông báo trên Android. Hãy bật quyền trong Cài đặt hệ thống!');
+        const permRes = await ensureNotificationPermission({ promptUser: true });
+        if (!permRes.granted) {
+          alert('Quyền thông báo đang bị khóa trong Cài đặt điện thoại. Hãy vào Cài đặt điện thoại → Ứng dụng → LockIn → Thông báo → Bật Cho phép thông báo.');
           return false;
         }
         try {
           await plugin.schedule({
             notifications: [{
               id: TEST_NOTIFICATION_ID,
+              channelId: CHANNEL_ID,
               title,
               body,
               schedule: { at: new Date(Date.now() + 2000), allowWhileIdle: true },
               smallIcon: 'ic_launcher',
-              iconColor: '#ff6b00'
+              iconColor: '#F97316'
             }]
           });
+          await this.syncTodayTodoReminders(appData, todayISO);
           return true;
         } catch (e) {
           alert('Không thể gửi thông báo thử nghiệm: ' + e.message);

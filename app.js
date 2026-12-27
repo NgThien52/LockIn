@@ -2682,6 +2682,29 @@ function showFirebaseSaveFeedback(message, isError = false) {
   }, 5000);
 }
 
+async function refreshNotificationPermissionUI() {
+  if (!window.LockInNotifications || typeof window.LockInNotifications.getPermissionStatus !== 'function') return;
+  const badge = document.getElementById('notiPermissionStatus');
+  const helpBox = document.getElementById('notiPermissionHelp');
+  if (!badge) return;
+
+  const info = await window.LockInNotifications.getPermissionStatus();
+  badge.classList.remove('granted', 'prompt', 'denied', 'unsupported');
+  if (info.permissionState === 'granted') {
+    badge.classList.add('granted');
+  } else if (info.permissionState === 'prompt' || info.permissionState === 'prompt-with-rationale') {
+    badge.classList.add('prompt');
+  } else if (info.permissionState === 'denied') {
+    badge.classList.add('denied');
+  } else {
+    badge.classList.add('unsupported');
+  }
+  badge.textContent = `● ${info.statusLabelVi}`;
+  if (helpBox) {
+    helpBox.style.display = (info.isNativeAndroid && info.permissionState === 'denied') ? 'block' : 'none';
+  }
+}
+
 function loadReminderSettingsUI() {
   if (!window.LockInNotifications) return;
   const r = window.LockInNotifications.getSettings();
@@ -2693,28 +2716,44 @@ function loadReminderSettingsUI() {
   if (mEl) mEl.value = r.reminderTimes?.[0] || '08:30';
   if (aEl) aEl.value = r.reminderTimes?.[1] || '14:30';
   if (eEl) eEl.value = r.reminderTimes?.[2] || '20:30';
+  refreshNotificationPermissionUI();
 }
 
-function saveReminderSettingsUI() {
+async function saveReminderSettingsUI() {
   if (!window.LockInNotifications) return;
   const enEl = document.getElementById('cfgReminderEnabled');
   const mEl = document.getElementById('cfgReminderMorning');
   const aEl = document.getElementById('cfgReminderAfternoon');
   const eEl = document.getElementById('cfgReminderEvening');
+  const enabled = enEl ? enEl.checked : true;
   window.LockInNotifications.updateSettings({
-    enabled: enEl ? enEl.checked : true,
+    enabled,
     reminderTimes: [
       mEl?.value || '08:30',
       aEl?.value || '14:30',
       eEl?.value || '20:30'
     ]
   });
-  syncTodoRemindersIfReady();
+  await window.LockInNotifications.syncTodayTodoReminders(appData, getBioDateKey(), { promptUser: enabled });
+  refreshNotificationPermissionUI();
 }
 
-function testTodoReminder() {
+async function requestTodoNotificationPermission() {
+  if (!window.LockInNotifications) return;
+  await window.LockInNotifications.requestPermissionAndSync(appData, getBioDateKey());
+  refreshNotificationPermissionUI();
+}
+
+function openAndroidNotiSettings() {
+  if (window.LockInNotifications && typeof window.LockInNotifications.openAndroidNotificationSettings === 'function') {
+    window.LockInNotifications.openAndroidNotificationSettings();
+  }
+}
+
+async function testTodoReminder() {
   if (window.LockInNotifications) {
-    window.LockInNotifications.sendTestNotification(appData, getBioDateKey());
+    await window.LockInNotifications.sendTestNotification(appData, getBioDateKey());
+    refreshNotificationPermissionUI();
   }
 }
 
@@ -3068,8 +3107,12 @@ function setupNativeAndroidBackButton() {
     const capApp = window.Capacitor.Plugins && window.Capacitor.Plugins.App;
     if (capApp && capApp.addListener) {
       capApp.addListener('appStateChange', ({ isActive }) => {
-        if (isActive && LockInSync.hasFirebaseConfig()) {
-          LockInSync.pullAndMerge({ silent: true });
+        if (isActive) {
+          refreshNotificationPermissionUI();
+          syncTodoRemindersIfReady();
+          if (LockInSync.hasFirebaseConfig()) {
+            LockInSync.pullAndMerge({ silent: true });
+          }
         }
       });
 

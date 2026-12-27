@@ -10,7 +10,8 @@
       "autoUpdate": false
     },
     "LocalNotifications": {
-      "iconColor": "#ff6b00"
+      "smallIcon": "ic_launcher",
+      "iconColor": "#F97316"
     }
   }
 }
