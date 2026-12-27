@@ -1157,12 +1157,44 @@ button:active { transform: scale(0.96); }
   gap: 8px;
   margin-bottom: 8px;
 }
+.wo-set-header {
+  display: grid;
+  grid-template-columns: 36px 1fr 1fr 32px;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 5px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.64rem;
+  font-weight: 800;
+  color: var(--muted);
+  text-transform: uppercase;
+  text-align: center;
+}
 .wo-set-row {
   display: grid;
-  grid-template-columns: 36px 1fr 1fr 28px;
+  grid-template-columns: 36px 1fr 1fr 32px;
   gap: 6px;
   align-items: center;
   margin-bottom: 6px;
+}
+.wo-pr-badge {
+  display: inline-block;
+  margin-top: 3px;
+  margin-left: 4px;
+  font-size: 0.65rem;
+  font-weight: 800;
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  padding: 1px 6px;
+  border-radius: 5px;
+}
+.wo-empty-prev {
+  margin-top: 3px;
+  font-size: 0.66rem;
+  color: var(--muted);
+  line-height: 1.35;
 }
 .wo-set-num {
   font-size: 0.7rem;

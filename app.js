@@ -479,7 +479,9 @@ function renderSyncMetaInfo() {
 
 function manualSyncClick() {
   if (LockInSync.hasFirebaseConfig()) {
-    LockInSync.pullAndMerge({ silent: false }).then(async (ok) => {
+    LockInSync.flushOfflineQueue().then(() =>
+      LockInSync.pullAndMerge({ silent: false })
+    ).then(async (ok) => {
       if (ok) {
         await LockInSync.runSafeAutoRollover(getBioDateKey());
         renderAll();
@@ -491,9 +493,20 @@ function manualSyncClick() {
 }
 
 function getActiveWorkoutHistory() {
-  const histMap = appData.workoutV2?.history;
-  if (!histMap || typeof histMap !== 'object') return [];
-  return Object.values(histMap)
+  const merged = {};
+  const addFrom = (map) => {
+    if (!map || typeof map !== 'object') return;
+    Object.values(map).forEach(h => {
+      if (!h || !h.id) return;
+      const existing = merged[h.id];
+      if (!existing || (Number(h.updatedAt) || 0) >= (Number(existing.updatedAt) || 0)) {
+        merged[h.id] = h;
+      }
+    });
+  };
+  addFrom(appData.workoutV2?.history);
+  addFrom(appData.workoutSessions);
+  return Object.values(merged)
     .filter(h => h && !h.deleted)
     .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
 }
@@ -1602,6 +1615,12 @@ function saveWoTimerSession() {
 }
 
 function ensureWorkoutData() {
+  if (!appData.workoutTemplates || typeof appData.workoutTemplates !== 'object' || Array.isArray(appData.workoutTemplates)) {
+    appData.workoutTemplates = {};
+  }
+  if (!appData.workoutSessions || typeof appData.workoutSessions !== 'object' || Array.isArray(appData.workoutSessions)) {
+    appData.workoutSessions = {};
+  }
   if (!appData.workoutV2 || !appData.workoutV2.days) {
     appData.workoutV2 = {
       days: { '1': [], '2': [], '3': [], '4': [], '5': [], '6': [], '0': [] },
@@ -1619,11 +1638,92 @@ function ensureWorkoutData() {
   }
 }
 
+function getWorkoutTemplatesForDow(dowKey) {
+  ensureWorkoutData();
+  const targetDow = Number(dowKey);
+  return Object.values(appData.workoutTemplates)
+    .filter(t => t && !t.deleted && Number(t.dayOfWeek) === targetDow)
+    .sort((a, b) => {
+      const oDiff = (Number(a.order) || 0) - (Number(b.order) || 0);
+      if (oDiff !== 0) return oDiff;
+      return (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0);
+    });
+}
+
+function getGroupedWorkoutTemplatesForDow(dowKey) {
+  const list = getWorkoutTemplatesForDow(dowKey);
+  const groups = [];
+  const byMuscle = {};
+  list.forEach(tpl => {
+    const mName = String(tpl.muscleGroup || 'Chung').trim() || 'Chung';
+    const key = mName.toUpperCase();
+    if (!byMuscle[key]) {
+      byMuscle[key] = { muscle: mName, exercises: [] };
+      groups.push(byMuscle[key]);
+    }
+    byMuscle[key].exercises.push(tpl);
+  });
+  return groups;
+}
+
+function getExerciseHistorySummary(exerciseName, activeHistory) {
+  const needle = String(exerciseName || '').trim().toLowerCase();
+  if (!needle) return { lastSession: null, personalRecord: null };
+
+  let lastSession = null;
+  let personalRecord = null;
+
+  for (const h of (activeHistory || [])) {
+    const dLabel = h.dateStr || (h.header?.match(/\(([^)]+)\)/)?.[1]) || '';
+    const shortDate = dLabel.length >= 5 ? dLabel.slice(0, 5) : dLabel;
+    let found = null;
+
+    if (Array.isArray(h.exercises) && h.exercises.length > 0) {
+      const match = h.exercises.find(e => String(e.exerciseName || '').trim().toLowerCase() === needle);
+      if (match) {
+        const setsCount = Array.isArray(match.sets) ? match.sets.length : 0;
+        const maxWeightKg = Number(match.maxWeightKg) || 0;
+        const bestReps = Number(match.bestRepsAtMaxWeight || match.bestReps)
+          || (Array.isArray(match.sets) ? Math.max(0, ...match.sets.map(s => parseInt(s.reps, 10) || 0)) : 0);
+        found = { dateStr: shortDate, setsCount, maxWeightKg, bestReps };
+      }
+    } else if (Array.isArray(h.items)) {
+      const match = h.items.find(it => String(it.name || '').trim().toLowerCase() === needle);
+      if (match) {
+        const parts = String(match.reps || '').split('/').map(v => parseInt(v.trim(), 10)).filter(n => !isNaN(n));
+        const maxWeightKg = parseFloat(match.weight) || Number(match.maxWeightKg) || 0;
+        const bestReps = Number(match.bestReps) || (parts.length > 0 ? Math.max(...parts) : 0);
+        found = { dateStr: shortDate, setsCount: parts.length || 1, maxWeightKg, bestReps };
+      }
+    }
+
+    if (found) {
+      if (!lastSession) lastSession = found;
+      if (
+        !personalRecord ||
+        found.maxWeightKg > personalRecord.maxWeightKg ||
+        (found.maxWeightKg === personalRecord.maxWeightKg && found.bestReps > personalRecord.bestReps)
+      ) {
+        personalRecord = { maxWeightKg: found.maxWeightKg, bestReps: found.bestReps };
+      }
+    }
+  }
+
+  return { lastSession, personalRecord };
+}
+
 function getProgressiveAdvice(ex, historyList) {
+  const exName = ex.exerciseName || ex.name || '';
   const pastSessions = [];
   for (const h of (historyList || [])) {
-    if (Array.isArray(h.items)) {
-      const found = h.items.find(it => it.name.toLowerCase() === ex.name.toLowerCase());
+    if (Array.isArray(h.exercises) && h.exercises.length > 0) {
+      const found = h.exercises.find(it => String(it.exerciseName || '').toLowerCase() === exName.toLowerCase());
+      if (found) {
+        pastSessions.push({ weight: String(found.maxWeightKg || 0), reps: (found.sets || []).map(s => s.reps).join('/') });
+        if (pastSessions.length === 3) break;
+      }
+    } else if (Array.isArray(h.items)) {
+      const found = h.items.find(it => String(it.name || '').toLowerCase() === exName.toLowerCase());
       if (found) {
         pastSessions.push(found);
         if (pastSessions.length === 3) break;
@@ -1639,24 +1739,15 @@ function getProgressiveAdvice(ex, historyList) {
     }
   }
 
+  const { lastSession } = getExerciseHistorySummary(exName, historyList);
   let targetText = '';
-  const wNum = parseFloat(ex.prevW);
-  const repsParts = (ex.prevReps || '').split('/').map(x => parseInt(x.trim(), 10)).filter(n => !isNaN(n));
-
-  if (repsParts.length > 0) {
-    const allHigh = repsParts.every(r => r >= 12);
-    if (allHigh && !isNaN(wNum) && wNum > 0) {
-      const nextW = Math.round((wNum + 2.5) * 10) / 10;
+  if (lastSession && lastSession.maxWeightKg > 0) {
+    if (lastSession.bestReps >= 12) {
+      const nextW = Math.round((lastSession.maxWeightKg + 2.5) * 10) / 10;
       targetText = `Mục tiêu: ${nextW}kg • 8–10 reps`;
     } else {
-      const minVal = Math.min(...repsParts);
-      const minIdx = repsParts.indexOf(minVal);
-      const nextReps = [...repsParts];
-      nextReps[minIdx] = minVal + 1;
-      targetText = `Mục tiêu: ${!isNaN(wNum) ? wNum + 'kg • ' : ''}${nextReps.join('/')} (+1 rep)`;
+      targetText = `Mục tiêu: ${lastSession.maxWeightKg}kg • ${lastSession.bestReps + 1} reps (+1 rep)`;
     }
-  } else if (!isNaN(wNum) && wNum > 0) {
-    targetText = `Mục tiêu: ${wNum}kg • Vượt số rep cũ`;
   }
 
   return { isPlateau, targetText };
@@ -1667,13 +1758,13 @@ function selectWoDow(dowKey) {
   renderWorkoutTab();
 }
 
-function syncWorkoutScheduleDay(dowKey) {
-  const now = Date.now();
-  appData.workoutV2.scheduleUpdatedAt = now;
+function saveWorkoutTemplateChange(tpl, immediate = false) {
+  if (!tpl) return;
+  tpl.updatedAt = Date.now();
+  LockInSync.saveLocalOnly(appData, false);
   LockInSync.patchChanges({
-    [`workoutV2/days/${dowKey}`]: appData.workoutV2.days[dowKey],
-    'workoutV2/scheduleUpdatedAt': now
-  });
+    [`workoutTemplates/${tpl.id}`]: tpl
+  }, { immediate });
 }
 
 function pickWorkoutMuscle(name) {
@@ -1688,112 +1779,107 @@ function ensureExerciseSets(ex) {
   if (Array.isArray(ex.sets) && ex.sets.length > 0) {
     return ex.sets;
   }
-  const baseWeight = parseFloat(ex.curW || ex.prevW) || 0;
-  const legacyReps = [ex.s1, ex.s2, ex.s3, ex.s4]
-    .map(v => parseInt(String(v || '').trim(), 10))
-    .filter(n => !isNaN(n) && n > 0);
-
-  if (legacyReps.length > 0) {
-    ex.sets = legacyReps.map((r, i) => ({
-      setNumber: i + 1,
-      weightKg: baseWeight,
-      reps: r,
-      done: false
-    }));
-  } else {
-    const prevRepsArr = String(ex.prevReps || '').split('/').map(v => parseInt(v.trim(), 10)).filter(n => !isNaN(n) && n > 0);
-    const defaultCount = Math.max(3, prevRepsArr.length || 0);
-    ex.sets = Array.from({ length: defaultCount }, (_, i) => ({
-      setNumber: i + 1,
-      weightKg: baseWeight,
-      reps: prevRepsArr[i] || prevRepsArr[0] || 8,
-      done: false
-    }));
-  }
+  ex.sets = [
+    { setNumber: 1, weightKg: 0, reps: 8, done: false },
+    { setNumber: 2, weightKg: 0, reps: 8, done: false },
+    { setNumber: 3, weightKg: 0, reps: 8, done: false }
+  ];
   return ex.sets;
 }
 
+let _lastAddExerciseAt = 0;
 function addWorkoutExercise() {
+  const now = Date.now();
+  if (now - _lastAddExerciseAt < 180) return; // Chặn double-trigger Enter + Click
+  _lastAddExerciseAt = now;
+
   ensureWorkoutData();
   const mInput = document.getElementById('woGroupInput');
   const eInput = document.getElementById('woExInput');
-  const muscleName = (mInput.value.trim() || 'Chung');
-  const exName = eInput.value.trim();
+  const muscleName = (mInput?.value.trim() || 'Chung');
+  const exName = (eInput?.value || '').trim();
   if (!exName) return alert('Hãy nhập tên bài tập!');
 
-  const groups = appData.workoutV2.days[selectedWoDow];
-  let grp = groups.find(g => g.muscle.toUpperCase() === muscleName.toUpperCase());
-  if (!grp) {
-    grp = { muscle: muscleName, exercises: [] };
-    groups.push(grp);
-  }
-  grp.exercises.push({
-    id: LockInSync.generateId('ex'),
-    name: exName,
-    prevW: '',
-    prevReps: '',
-    prevDate: '',
-    prevSetsCount: 0,
+  const existingForDow = getWorkoutTemplatesForDow(selectedWoDow);
+  const maxOrder = existingForDow.reduce((mx, item) => Math.max(mx, Number(item.order) || 0), 0);
+  const id = LockInSync.generateId('wex');
+
+  // Nếu bài tập đã từng có lịch sử, tự điền gợi ý mức tạ & reps buổi trước
+  const activeHistory = getActiveWorkoutHistory();
+  const { lastSession } = getExerciseHistorySummary(exName, activeHistory);
+  const initWeight = lastSession ? (Number(lastSession.maxWeightKg) || 0) : 0;
+  const initReps = lastSession && lastSession.bestReps > 0 ? lastSession.bestReps : 8;
+
+  const newTemplate = {
+    id,
+    dayOfWeek: Number(selectedWoDow),
+    muscleGroup: muscleName,
+    exerciseName: exName,
     sets: [
-      { setNumber: 1, weightKg: 0, reps: 8, done: false },
-      { setNumber: 2, weightKg: 0, reps: 8, done: false },
-      { setNumber: 3, weightKg: 0, reps: 8, done: false }
-    ]
-  });
-  eInput.value = '';
+      { setNumber: 1, weightKg: initWeight, reps: initReps, done: false },
+      { setNumber: 2, weightKg: initWeight, reps: initReps, done: false },
+      { setNumber: 3, weightKg: initWeight, reps: initReps, done: false }
+    ],
+    order: maxOrder + 1,
+    createdAt: now,
+    updatedAt: now,
+    deleted: false
+  };
+
+  appData.workoutTemplates[id] = newTemplate;
+  if (eInput) eInput.value = '';
   renderWorkoutTab();
-  syncWorkoutScheduleDay(selectedWoDow);
+  saveWorkoutTemplateChange(newTemplate, true);
 }
 
-function adjustWorkoutSetWeight(gIdx, eIdx, sIdx, delta) {
+function adjustWorkoutSetWeight(exId, sIdx, delta) {
   ensureWorkoutData();
-  const ex = appData.workoutV2.days[selectedWoDow]?.[gIdx]?.exercises?.[eIdx];
-  const sets = ensureExerciseSets(ex);
+  const tpl = appData.workoutTemplates[exId];
+  const sets = ensureExerciseSets(tpl);
   const st = sets[sIdx];
   if (!st) return;
-  const next = Math.max(0, Math.round(((Number(st.weightKg) || 0) + delta) * 10) / 10);
-  st.weightKg = next;
+  st.weightKg = Math.max(0, Math.round(((Number(st.weightKg) || 0) + delta) * 10) / 10);
   renderWorkoutTab();
-  syncWorkoutScheduleDay(selectedWoDow);
+  saveWorkoutTemplateChange(tpl, false);
 }
 
-function adjustWorkoutSetReps(gIdx, eIdx, sIdx, delta) {
+function adjustWorkoutSetReps(exId, sIdx, delta) {
   ensureWorkoutData();
-  const ex = appData.workoutV2.days[selectedWoDow]?.[gIdx]?.exercises?.[eIdx];
-  const sets = ensureExerciseSets(ex);
+  const tpl = appData.workoutTemplates[exId];
+  const sets = ensureExerciseSets(tpl);
   const st = sets[sIdx];
   if (!st) return;
   st.reps = Math.max(0, (parseInt(st.reps, 10) || 0) + delta);
   renderWorkoutTab();
-  syncWorkoutScheduleDay(selectedWoDow);
+  saveWorkoutTemplateChange(tpl, false);
 }
 
-function updateWorkoutSetField(gIdx, eIdx, sIdx, field, val) {
+function updateWorkoutSetField(exId, sIdx, field, val) {
   ensureWorkoutData();
-  const ex = appData.workoutV2.days[selectedWoDow]?.[gIdx]?.exercises?.[eIdx];
-  const sets = ensureExerciseSets(ex);
+  const tpl = appData.workoutTemplates[exId];
+  const sets = ensureExerciseSets(tpl);
   const st = sets[sIdx];
   if (!st) return;
   const num = parseFloat(val);
   st[field] = isNaN(num) ? 0 : Math.max(0, num);
-  syncWorkoutScheduleDay(selectedWoDow);
+  saveWorkoutTemplateChange(tpl, false);
 }
 
-function toggleWorkoutSetDone(gIdx, eIdx, sIdx) {
+function toggleWorkoutSetDone(exId, sIdx) {
   ensureWorkoutData();
-  const ex = appData.workoutV2.days[selectedWoDow]?.[gIdx]?.exercises?.[eIdx];
-  const sets = ensureExerciseSets(ex);
+  const tpl = appData.workoutTemplates[exId];
+  const sets = ensureExerciseSets(tpl);
   const st = sets[sIdx];
   if (!st) return;
   st.done = !st.done;
   renderWorkoutTab();
-  syncWorkoutScheduleDay(selectedWoDow);
+  saveWorkoutTemplateChange(tpl, false);
 }
 
-function addEmptyWorkoutSet(gIdx, eIdx) {
+function addEmptyWorkoutSet(exId) {
   ensureWorkoutData();
-  const ex = appData.workoutV2.days[selectedWoDow]?.[gIdx]?.exercises?.[eIdx];
-  const sets = ensureExerciseSets(ex);
+  const tpl = appData.workoutTemplates[exId];
+  const sets = ensureExerciseSets(tpl);
   sets.push({
     setNumber: sets.length + 1,
     weightKg: 0,
@@ -1801,13 +1887,13 @@ function addEmptyWorkoutSet(gIdx, eIdx) {
     done: false
   });
   renderWorkoutTab();
-  syncWorkoutScheduleDay(selectedWoDow);
+  saveWorkoutTemplateChange(tpl, false);
 }
 
-function copyPrevWorkoutSet(gIdx, eIdx) {
+function copyPrevWorkoutSet(exId) {
   ensureWorkoutData();
-  const ex = appData.workoutV2.days[selectedWoDow]?.[gIdx]?.exercises?.[eIdx];
-  const sets = ensureExerciseSets(ex);
+  const tpl = appData.workoutTemplates[exId];
+  const sets = ensureExerciseSets(tpl);
   const last = sets[sets.length - 1] || { weightKg: 0, reps: 8 };
   sets.push({
     setNumber: sets.length + 1,
@@ -1816,31 +1902,27 @@ function copyPrevWorkoutSet(gIdx, eIdx) {
     done: false
   });
   renderWorkoutTab();
-  syncWorkoutScheduleDay(selectedWoDow);
+  saveWorkoutTemplateChange(tpl, false);
 }
 
-function updateWorkoutCell(gIdx, eIdx, field, val) {
+function deleteWorkoutExercise(exId) {
   ensureWorkoutData();
-  const ex = appData.workoutV2.days[selectedWoDow]?.[gIdx]?.exercises?.[eIdx];
-  if (ex) {
-    ex[field] = val;
-    syncWorkoutScheduleDay(selectedWoDow);
-  }
-}
-
-function deleteWorkoutExercise(gIdx, eIdx) {
-  ensureWorkoutData();
-  const groups = appData.workoutV2.days[selectedWoDow];
-  if (!groups) return;
-  groups[gIdx].exercises.splice(eIdx, 1);
-  if (groups[gIdx].exercises.length === 0) groups.splice(gIdx, 1);
+  const tpl = appData.workoutTemplates[exId];
+  if (!tpl) return;
+  const now = Date.now();
+  tpl.deleted = true;
+  tpl.deletedAt = now;
+  tpl.updatedAt = now;
   renderWorkoutTab();
-  syncWorkoutScheduleDay(selectedWoDow);
+  LockInSync.saveLocalOnly(appData, false);
+  LockInSync.patchChanges({
+    [`workoutTemplates/${exId}`]: tpl
+  }, { immediate: true });
 }
 
 function commitWorkoutSession() {
   ensureWorkoutData();
-  const groups = appData.workoutV2.days[selectedWoDow];
+  const groups = getGroupedWorkoutTemplatesForDow(selectedWoDow);
   if (!groups || groups.length === 0) return alert('Ngày này chưa có bài tập nào!');
 
   const lines = [];
@@ -1849,32 +1931,42 @@ function commitWorkoutSession() {
   const exercisesRecord = [];
   const bioKey = getBioDateKey();
   const dateStr = bioKey.split('-').reverse().join('/');
+  const now = Date.now();
+  const patchMap = {};
 
   groups.forEach(g => {
     const snapExs = [];
-    g.exercises.forEach(ex => {
-      const sets = ensureExerciseSets(ex);
+    g.exercises.forEach(tpl => {
+      const sets = ensureExerciseSets(tpl);
       const doneSets = sets.filter(s => s.done);
       const activeSets = doneSets.length > 0 ? doneSets : sets.filter(s => (Number(s.weightKg) || 0) > 0 || (parseInt(s.reps, 10) || 0) > 0);
 
       if (activeSets.length > 0) {
-        const maxWeightKg = activeSets.reduce((mx, s) => Math.max(mx, Number(s.weightKg) || 0), 0);
-        const bestReps = activeSets.reduce((mx, s) => Math.max(mx, parseInt(s.reps, 10) || 0), 0);
+        let maxWeightKg = 0;
+        let bestRepsAtMaxWeight = 0;
+        activeSets.forEach(s => {
+          const w = Number(s.weightKg) || 0;
+          const r = parseInt(s.reps, 10) || 0;
+          if (w > maxWeightKg || (w === maxWeightKg && r > bestRepsAtMaxWeight)) {
+            maxWeightKg = w;
+            bestRepsAtMaxWeight = r;
+          }
+        });
         const totalVolume = Math.round(activeSets.reduce((sum, s) => sum + ((Number(s.weightKg) || 0) * (parseInt(s.reps, 10) || 0)), 0) * 10) / 10;
         const repsJoin = activeSets.map(s => s.reps || 0).join(' / ');
 
-        lines.push(`${ex.name}: ${maxWeightKg ? maxWeightKg + 'kg' : '-'} (${repsJoin})`);
+        lines.push(`${tpl.exerciseName}: ${maxWeightKg ? maxWeightKg + 'kg' : '-'} (${repsJoin})`);
         items.push({
           muscle: g.muscle,
-          name: ex.name,
+          name: tpl.exerciseName,
           weight: String(maxWeightKg),
           reps: repsJoin,
           maxWeightKg,
-          bestReps,
+          bestReps: bestRepsAtMaxWeight,
           totalVolume
         });
         snapExs.push({
-          name: ex.name,
+          name: tpl.exerciseName,
           weight: String(maxWeightKg),
           s1: activeSets[0] ? `${activeSets[0].weightKg}kg×${activeSets[0].reps}` : '',
           s2: activeSets[1] ? `${activeSets[1].weightKg}kg×${activeSets[1].reps}` : '',
@@ -1882,9 +1974,9 @@ function commitWorkoutSession() {
           s4: activeSets[3] ? `${activeSets[3].weightKg}kg×${activeSets[3].reps}` : ''
         });
         exercisesRecord.push({
-          exerciseId: ex.id,
+          exerciseId: tpl.id,
           muscleGroup: g.muscle,
-          exerciseName: ex.name,
+          exerciseName: tpl.exerciseName,
           sets: activeSets.map((s, idx) => ({
             setNumber: idx + 1,
             weightKg: Number(s.weightKg) || 0,
@@ -1892,16 +1984,14 @@ function commitWorkoutSession() {
             done: true
           })),
           maxWeightKg,
-          bestReps,
+          bestRepsAtMaxWeight,
           totalVolume
         });
 
-        ex.prevW = String(maxWeightKg);
-        ex.prevReps = repsJoin;
-        ex.prevDate = dateStr.slice(0, 5);
-        ex.prevSetsCount = activeSets.length;
         // Đặt lại trạng thái tick cho tuần kế tiếp nhưng giữ mức tạ/reps làm mốc
         sets.forEach(s => { s.done = false; });
+        tpl.updatedAt = now;
+        patchMap[`workoutTemplates/${tpl.id}`] = tpl;
       }
     });
     if (snapExs.length > 0) snapshot.push({ muscle: g.muscle, exercises: snapExs });
@@ -1913,11 +2003,11 @@ function commitWorkoutSession() {
 
   const dowObj = DOW_LIST.find(d => d.key === selectedWoDow);
   const muscleTags = groups.map(g => g.muscle).join(' - ');
-  const now = Date.now();
-  const histId = LockInSync.generateId('whist');
+  const sessId = LockInSync.generateId('wses');
 
-  const histEntry = {
-    id: histId,
+  const sessionEntry = {
+    id: sessId,
+    date: bioKey,
     dateKey: bioKey,
     dateStr,
     dayOfWeek: Number(selectedWoDow),
@@ -1932,34 +2022,38 @@ function commitWorkoutSession() {
     deleted: false
   };
 
-  appData.workoutV2.history[histId] = histEntry;
-  appData.workoutV2.scheduleUpdatedAt = now;
+  appData.workoutSessions[sessId] = sessionEntry;
+  patchMap[`workoutSessions/${sessId}`] = sessionEntry;
 
   renderAll();
-  LockInSync.patchChanges({
-    [`workoutV2/days/${selectedWoDow}`]: appData.workoutV2.days[selectedWoDow],
-    'workoutV2/scheduleUpdatedAt': now,
-    [`workoutV2/history/${histId}`]: histEntry
-  });
+  LockInSync.saveLocalOnly(appData, false);
+  LockInSync.patchChanges(patchMap, { immediate: true });
   alert('Đã chốt buổi tập! Kỷ lục mới đã cập nhật & lưu vào lịch sử dài hạn.');
 }
 
 function deleteWorkoutHistory(id) {
   ensureWorkoutData();
-  const entry = appData.workoutV2.history[id];
-  if (!entry) return;
-
   const now = Date.now();
-  entry.deleted = true;
-  entry.deletedAt = now;
-  entry.updatedAt = now;
+  const patchMap = {};
+  if (appData.workoutSessions[id]) {
+    appData.workoutSessions[id].deleted = true;
+    appData.workoutSessions[id].deletedAt = now;
+    appData.workoutSessions[id].updatedAt = now;
+    patchMap[`workoutSessions/${id}`] = appData.workoutSessions[id];
+  }
+  if (appData.workoutV2?.history?.[id]) {
+    appData.workoutV2.history[id].deleted = true;
+    appData.workoutV2.history[id].deletedAt = now;
+    appData.workoutV2.history[id].updatedAt = now;
+    patchMap[`workoutV2/history/${id}/deleted`] = true;
+    patchMap[`workoutV2/history/${id}/deletedAt`] = now;
+    patchMap[`workoutV2/history/${id}/updatedAt`] = now;
+  }
 
   renderAll();
-  LockInSync.patchChanges({
-    [`workoutV2/history/${id}/deleted`]: true,
-    [`workoutV2/history/${id}/deletedAt`]: now,
-    [`workoutV2/history/${id}/updatedAt`]: now
-  });
+  if (Object.keys(patchMap).length > 0) {
+    LockInSync.patchChanges(patchMap, { immediate: true });
+  }
 }
 
 let expandedHistoryId = null;
@@ -2163,11 +2257,10 @@ function renderWorkoutTab() {
   if (!barEl) return;
   ensureWorkoutData();
   updateWoTimerUI();
-  const wo = appData.workoutV2;
   const activeHistory = getActiveWorkoutHistory();
 
   barEl.innerHTML = DOW_LIST.map(d => {
-    const grps = wo.days[d.key] || [];
+    const grps = getGroupedWorkoutTemplatesForDow(d.key);
     const tag = grps.length > 0 ? grps.map(g => g.muscle).join('/') : 'Nghỉ';
     const isAct = d.key === selectedWoDow;
     return `
@@ -2179,59 +2272,68 @@ function renderWorkoutTab() {
   }).join('');
 
   const dowLabel = DOW_LIST.find(d => d.key === selectedWoDow)?.label || '';
-  const groups = wo.days[selectedWoDow] || [];
+  const groups = getGroupedWorkoutTemplatesForDow(selectedWoDow);
   const bodyEl = document.getElementById('workoutScheduleBody');
 
   if (groups.length === 0) {
     bodyEl.innerHTML = `<div class="forge-card" style="text-align:center; color:var(--muted); font-size:0.82rem;">${dowLabel} chưa có bài tập nào. Chọn nhóm cơ & nhập tên bài ở trên để tạo khung lịch cố định cho ${dowLabel}!</div>`;
   } else {
-    bodyEl.innerHTML = groups.map((grp, gIdx) => `
+    bodyEl.innerHTML = groups.map(grp => `
       <div class="wo-sheet-card">
         <div class="wo-muscle-banner">
           <span>${escapeHTML(grp.muscle)}</span>
           <span style="font-size:0.68rem; color:var(--muted); font-weight:700;">${grp.exercises.length} bài</span>
         </div>
-        ${grp.exercises.map((ex, eIdx) => {
-          const sets = ensureExerciseSets(ex);
-          const advice = getProgressiveAdvice(ex, activeHistory);
-          const prevParts = String(ex.prevReps || '').split('/').map(v => parseInt(v.trim(), 10)).filter(n => !isNaN(n));
-          const prevBestRep = prevParts.length > 0 ? Math.max(...prevParts) : 0;
-          const prevSummary = (ex.prevW || ex.prevReps)
-            ? `Buổi trước${ex.prevDate ? ' (' + ex.prevDate + ')' : ''}: ${ex.prevSetsCount || prevParts.length || sets.length} hiệp • Cao nhất ${ex.prevW || 0}kg × ${prevBestRep || '-'} lần`
-            : '';
+        ${grp.exercises.map(tpl => {
+          const safeExId = escapeJsArg(tpl.id);
+          const sets = ensureExerciseSets(tpl);
+          const advice = getProgressiveAdvice(tpl, activeHistory);
+          const { lastSession, personalRecord } = getExerciseHistorySummary(tpl.exerciseName, activeHistory);
 
           return `
-            <div class="wo-ex-card">
+            <div class="wo-ex-card" data-wex-id="${escapeHTML(tpl.id)}">
               <div class="wo-ex-card-hdr">
                 <div style="flex:1; min-width:0;">
-                  <div class="wo-ex-title" style="font-size:0.86rem;">${escapeHTML(ex.name)}</div>
-                  ${prevSummary ? `<div class="wo-prev-badge">${escapeHTML(prevSummary)}</div>` : ''}
+                  <div class="wo-ex-title" style="font-size:0.88rem;">${escapeHTML(tpl.exerciseName)}</div>
+                  ${lastSession ? `
+                    <div>
+                      <span class="wo-prev-badge">🕒 Buổi trước${lastSession.dateStr ? ' (' + escapeHTML(lastSession.dateStr) + ')' : ''}: ${lastSession.setsCount} hiệp • Cao nhất ${lastSession.maxWeightKg}kg × ${lastSession.bestReps || '-'} lần</span>
+                      ${personalRecord ? `<span class="wo-pr-badge">🏆 Kỷ lục cá nhân (PR): ${personalRecord.maxWeightKg}kg × ${personalRecord.bestReps || '-'} lần</span>` : ''}
+                    </div>
+                  ` : `<div class="wo-empty-prev">Chưa có kỷ lục trước — Nhập tạ/số lần và bấm "Chốt buổi tập" để lưu mốc đầu tiên</div>`}
                   ${advice.targetText ? `<div class="wo-target-badge">${escapeHTML(advice.targetText)}</div>` : ''}
                   ${advice.isPlateau ? `<div class="wo-plateau-badge">⚠ Chững 3 buổi • Tăng +2.5kg hoặc +1–2 lần</div>` : ''}
                 </div>
-                <button type="button" style="background:none; border:none; color:var(--muted); cursor:pointer; padding:2px;" onclick="deleteWorkoutExercise(${gIdx},${eIdx})" title="Xóa bài tập">${ICON_X}</button>
+                <button type="button" style="background:none; border:none; color:var(--muted); cursor:pointer; padding:2px;" onclick="deleteWorkoutExercise('${safeExId}')" title="Xóa bài tập">${ICON_X}</button>
+              </div>
+
+              <div class="wo-set-header">
+                <div></div>
+                <div>Mức tạ (kg)</div>
+                <div>Số lần (reps)</div>
+                <div>Xong</div>
               </div>
 
               ${sets.map((st, sIdx) => `
                 <div class="wo-set-row">
                   <div class="wo-set-num">H${sIdx + 1}</div>
                   <div class="wo-stepper">
-                    <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetWeight(${gIdx},${eIdx},${sIdx},-2.5)">-2.5</button>
-                    <input type="number" step="0.5" class="wo-step-input w" value="${Number(st.weightKg) || 0}" onchange="updateWorkoutSetField(${gIdx},${eIdx},${sIdx},'weightKg',this.value)" aria-label="Mức tạ kg"/>
-                    <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetWeight(${gIdx},${eIdx},${sIdx},2.5)">+2.5</button>
+                    <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetWeight('${safeExId}',${sIdx},-2.5)">-2.5</button>
+                    <input type="number" step="0.5" class="wo-step-input w" value="${Number(st.weightKg) || 0}" onchange="updateWorkoutSetField('${safeExId}',${sIdx},'weightKg',this.value)" aria-label="Mức tạ (kg)"/>
+                    <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetWeight('${safeExId}',${sIdx},2.5)">+2.5</button>
                   </div>
                   <div class="wo-stepper">
-                    <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetReps(${gIdx},${eIdx},${sIdx},-1)">-1</button>
-                    <input type="number" class="wo-step-input" value="${parseInt(st.reps, 10) || 0}" onchange="updateWorkoutSetField(${gIdx},${eIdx},${sIdx},'reps',this.value)" aria-label="Số lần lặp"/>
-                    <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetReps(${gIdx},${eIdx},${sIdx},1)">+1</button>
+                    <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetReps('${safeExId}',${sIdx},-1)">-1</button>
+                    <input type="number" class="wo-step-input" value="${parseInt(st.reps, 10) || 0}" onchange="updateWorkoutSetField('${safeExId}',${sIdx},'reps',this.value)" aria-label="Số lần (reps)"/>
+                    <button type="button" class="wo-step-btn" onclick="adjustWorkoutSetReps('${safeExId}',${sIdx},1)">+1</button>
                   </div>
-                  <button type="button" class="wo-set-check ${st.done ? 'done' : ''}" onclick="toggleWorkoutSetDone(${gIdx},${eIdx},${sIdx})" aria-label="Hoàn thành hiệp">${st.done ? ICON_CHECK : ''}</button>
+                  <button type="button" class="wo-set-check ${st.done ? 'done' : ''}" onclick="toggleWorkoutSetDone('${safeExId}',${sIdx})" aria-label="Hoàn thành hiệp">${st.done ? ICON_CHECK : ''}</button>
                 </div>
               `).join('')}
 
               <div class="wo-set-actions">
-                <button type="button" class="filter-chip" style="padding:6px 8px; font-size:0.7rem;" onclick="addEmptyWorkoutSet(${gIdx},${eIdx})">+ Thêm hiệp trống</button>
-                <button type="button" class="filter-chip" style="padding:6px 8px; font-size:0.7rem; border-color:rgba(255,107,0,0.4); color:var(--fire-bright);" onclick="copyPrevWorkoutSet(${gIdx},${eIdx})">⧉ Sao chép hiệp trên</button>
+                <button type="button" class="filter-chip" style="padding:6px 8px; font-size:0.7rem;" onclick="addEmptyWorkoutSet('${safeExId}')">+ Thêm hiệp trống</button>
+                <button type="button" class="filter-chip" style="padding:6px 8px; font-size:0.7rem; border-color:rgba(255,107,0,0.4); color:var(--fire-bright);" onclick="copyPrevWorkoutSet('${safeExId}')">⧉ Sao chép hiệp trên</button>
               </div>
             </div>
           `;
@@ -2241,7 +2343,9 @@ function renderWorkoutTab() {
   }
 
   const exSet = new Set();
-  Object.values(wo.days).forEach(dayGrps => dayGrps.forEach(g => g.exercises.forEach(ex => exSet.add(ex.name))));
+  Object.values(appData.workoutTemplates || {}).forEach(tpl => {
+    if (tpl && !tpl.deleted && tpl.exerciseName) exSet.add(tpl.exerciseName);
+  });
   activeHistory.forEach(h => {
     if (Array.isArray(h.items)) h.items.forEach(it => exSet.add(it.name));
     if (Array.isArray(h.exercises)) h.exercises.forEach(ex => exSet.add(ex.exerciseName));
