@@ -7,7 +7,7 @@
   <title>Lock In - Phát Triển Bản Thân</title>
   <link rel="icon" type="image/png" href="./logo.png" />
   <link rel="apple-touch-icon" href="./logo.png" />
-  <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="./style.css?v=1.1.3" />
 </head>
 <body>
 
@@ -295,22 +295,23 @@
       </div>
       <div class="sync-meta-box" id="syncMetaInfo"></div>
       <div class="form-group">
-        <label>Firebase Database URL</label>
-        <input type="url" class="forge-input" id="cfgFirebaseUrl" placeholder="https://ntt-store-44e54-default-rtdb.asia-southeast1.firebasedatabase.app" onchange="saveFirebaseConfig(true)" onkeypress="if(event.key==='Enter') saveFirebaseConfig(false)"/>
+        <label for="firebase-db-url">Firebase Database URL</label>
+        <input type="url" class="forge-input" id="firebase-db-url" value="https://ntt-store-44e54-default-rtdb.asia-southeast1.firebasedatabase.app" placeholder="https://ntt-store-44e54-default-rtdb.asia-southeast1.firebasedatabase.app"/>
       </div>
       <div class="form-group">
-        <label>Tên nhánh dữ liệu gốc (Root Branch)</label>
+        <label for="firebase-root-branch">Tên nhánh dữ liệu gốc (Root Branch)</label>
         <div class="secret-input-wrap">
-          <input type="text" class="forge-input" id="cfgRootBranch" placeholder="trinh theo dõi kỷ luật" autocomplete="off" onchange="saveFirebaseConfig(true)" onkeypress="if(event.key==='Enter') saveFirebaseConfig(false)"/>
-          <button type="button" class="secret-toggle-btn" id="toggleUserKeyBtn" onclick="toggleUserKeyVisibility()" aria-label="Hiện hoặc ẩn tên nhánh" title="Hiện / Ẩn tên nhánh">
-            <svg class="ico" id="userKeyEyeIcon" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          <input type="text" class="forge-input" id="firebase-root-branch" value="trinh theo dõi kỷ luật" placeholder="trinh theo dõi kỷ luật" autocomplete="off"/>
+          <button type="button" class="secret-toggle-btn" id="toggle-branch-visibility" aria-label="Hiện hoặc ẩn tên nhánh" title="Hiện / Ẩn tên nhánh">
+            <svg class="ico" id="branch-eye-icon" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
           </button>
         </div>
       </div>
-      <button type="button" class="filter-chip active" style="width:100%; padding:11px; border-radius:14px; margin-bottom:10px;" onclick="saveFirebaseConfig(false)">
+      <button type="button" class="filter-chip active" id="save-firebase-config-btn" style="width:100%; padding:11px; border-radius:14px; margin-bottom:10px;">
         <svg class="ico" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
         <span>Lưu cấu hình & Tự động đồng bộ</span>
       </button>
+      <div id="firebase-save-feedback" class="sync-save-feedback" style="display:none;"></div>
 
       <details class="sync-advanced">
         <summary>Tùy chọn đồng bộ nâng cao</summary>
@@ -387,7 +388,7 @@
 </nav>
 
 <script src="./quotes.js"></script>
-<script src="./sync.js"></script>
-<script src="./app.js"></script>
+<script src="./sync.js?v=1.1.3"></script>
+<script src="./app.js?v=1.1.3"></script>
 </body>
 </html>

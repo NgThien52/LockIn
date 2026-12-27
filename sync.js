@@ -312,6 +312,15 @@
     return false;
   }
 
+  function sanitizeRootBranch(rawBranch) {
+    const cleaned = String(rawBranch || '').trim().replace(/^\/+|\/+$/g, '');
+    const obsoleteValues = ['', 'ngthien52', 'discipline_tracker', 'discipline_tracker/ngthien52'];
+    if (obsoleteValues.includes(cleaned)) {
+      return DEFAULT_ROOT_BRANCH;
+    }
+    return cleaned;
+  }
+
   function normalizeAppData(raw) {
     const base = createEmptyAppData();
     if (!isPlainObject(raw)) return base;
@@ -319,13 +328,14 @@
     const fallbackTs = Number(raw.lastUpdated) || 0;
 
     if (isPlainObject(raw.settings)) {
-      const rawUrl = String(raw.settings.firebaseUrl || '').trim().replace(/\/+$/, '');
-      const rawBranch = String(raw.settings.rootBranch || '').trim().replace(/^\/+|\/+$/g, '');
+      const rawUrl = String(raw.settings.firebaseUrl || raw.settings.databaseUrl || '').trim().replace(/\/+$/, '');
+      const rawBranch = sanitizeRootBranch(raw.settings.rootBranch);
       base.settings = {
         resetHour: raw.settings.resetHour !== undefined ? Number(raw.settings.resetHour) : 5,
         firebaseUrl: rawUrl || DEFAULT_FIREBASE_URL,
-        rootBranch: rawBranch || DEFAULT_ROOT_BRANCH,
+        rootBranch: rawBranch,
         userKey: String(raw.settings.userKey || 'ngthien52').trim() || 'ngthien52',
+        autoSync: true,
         updatedAt: Number(raw.settings.updatedAt) || fallbackTs
       };
     }
@@ -568,8 +578,9 @@
     merged.settings = {
       resetHour: remSetTs >= locSetTs ? rem.settings.resetHour : loc.settings.resetHour,
       firebaseUrl: loc.settings.firebaseUrl || rem.settings.firebaseUrl || DEFAULT_FIREBASE_URL,
-      rootBranch: loc.settings.rootBranch || rem.settings.rootBranch || DEFAULT_ROOT_BRANCH,
+      rootBranch: sanitizeRootBranch(loc.settings.rootBranch || rem.settings.rootBranch),
       userKey: loc.settings.userKey || rem.settings.userKey || 'ngthien52',
+      autoSync: true,
       updatedAt: Math.max(locSetTs, remSetTs)
     };
 
@@ -720,6 +731,8 @@
 
   const SyncEngine = {
     DEVICE_ID,
+    DEFAULT_FIREBASE_URL,
+    DEFAULT_ROOT_BRANCH,
     STORAGE_KEY,
     OFFLINE_QUEUE_KEY,
     initialSyncCompleted: false,
@@ -1008,6 +1021,7 @@
         let remoteRaw = await res.json();
 
         // Nếu cấp nhánh gốc chỉ chứa sub-node userKey (hoặc nhánh cũ), tự động đọc từ đó để migrate không mất dữ liệu
+        let loadedFromFallback = false;
         const hasCoreDataAtRoot = remoteRaw && typeof remoteRaw === 'object' && (
           remoteRaw.days || remoteRaw.milestones || remoteRaw.workoutV2 || remoteRaw.habits || remoteRaw.tasks || remoteRaw.goals
         );
@@ -1015,6 +1029,7 @@
           const localUserKey = (this.getAppData?.()?.settings?.userKey || 'ngthien52').trim();
           if (remoteRaw && typeof remoteRaw === 'object' && remoteRaw[localUserKey] && typeof remoteRaw[localUserKey] === 'object') {
             remoteRaw = remoteRaw[localUserKey];
+            loadedFromFallback = true;
           } else {
             for (const fallbackUrl of this.getLegacyFallbackEndpoints()) {
               try {
@@ -1023,6 +1038,7 @@
                 const fbData = await fbRes.json();
                 if (fbData && typeof fbData === 'object' && (fbData.days || fbData.milestones || fbData.workoutV2 || fbData.habits || fbData.tasks || fbData.goals)) {
                   remoteRaw = fbData;
+                  loadedFromFallback = true;
                   break;
                 }
               } catch (err) {}
@@ -1040,17 +1056,18 @@
           if (forceRemote) {
             merged = normalizeAppData(remoteRaw);
             merged.settings.firebaseUrl = localData.settings.firebaseUrl || merged.settings.firebaseUrl;
-            merged.settings.rootBranch = localData.settings.rootBranch || merged.settings.rootBranch;
+            merged.settings.rootBranch = sanitizeRootBranch(localData.settings.rootBranch || merged.settings.rootBranch);
             merged.settings.userKey = localData.settings.userKey || merged.settings.userKey;
             saveOfflineQueue({});
+            if (loadedFromFallback) needsSchemaUpgradePush = true;
           } else if (isAppDataEmpty(localData)) {
             // Chống ghi đè rỗng: local trống thì nạp toàn bộ từ Firebase về
-            needsSchemaUpgradePush = hasLegacyArraySchema(remoteRaw);
+            needsSchemaUpgradePush = loadedFromFallback || hasLegacyArraySchema(remoteRaw);
             merged = normalizeAppData(remoteRaw);
             merged.settings.firebaseUrl = localData.settings.firebaseUrl || merged.settings.firebaseUrl;
-            merged.settings.rootBranch = localData.settings.rootBranch || merged.settings.rootBranch;
+            merged.settings.rootBranch = sanitizeRootBranch(localData.settings.rootBranch || merged.settings.rootBranch);
           } else {
-            needsSchemaUpgradePush = hasLegacyArraySchema(remoteRaw);
+            needsSchemaUpgradePush = loadedFromFallback || hasLegacyArraySchema(remoteRaw);
             merged = mergeAppData(localData, remoteRaw, queue);
           }
         } else {

@@ -294,7 +294,7 @@ function renderSyncStatusUI(status, detail, lastSuccessAt) {
 
   if (status === 'synced') {
     const timeTag = formatSyncTimeLabel(lastSuccessAt || LockInSync.lastSuccessAt || appData?.meta?.lastSyncedAt);
-    shortText = timeTag ? `Đã đồng bộ • ${timeTag}` : 'Đã đồng bộ tự động';
+    shortText = timeTag ? `Đã đồng bộ tự động • ${timeTag}` : 'Đã đồng bộ tự động';
     fullText = timeTag ? `Đã đồng bộ tự động (${timeTag})` : 'Đã đồng bộ tự động';
     titleText = 'Dữ liệu đã đồng bộ tự động hai chiều với Firebase Realtime Database';
   } else if (status === 'syncing') {
@@ -1579,18 +1579,54 @@ function renderWorkoutTab() {
 }
 
 /* ==================== CÀI ĐẶT, SAO LƯU & ĐỒNG BỘ ==================== */
+function getFirebaseUrlInputEl() {
+  return document.getElementById('firebase-db-url') || document.getElementById('cfgFirebaseUrl');
+}
+
+function getFirebaseBranchInputEl() {
+  return document.getElementById('firebase-root-branch')
+    || document.getElementById('cfgRootBranch')
+    || document.getElementById('cfgUserKey');
+}
+
+function showFirebaseSaveFeedback(message, isError = false) {
+  const fb = document.getElementById('firebase-save-feedback');
+  if (!fb) return;
+  fb.textContent = message;
+  fb.className = isError ? 'sync-save-feedback err' : 'sync-save-feedback';
+  fb.style.display = 'block';
+  clearTimeout(showFirebaseSaveFeedback._timer);
+  showFirebaseSaveFeedback._timer = setTimeout(() => {
+    fb.style.display = 'none';
+  }, 5000);
+}
+
 function loadSettingsUI() {
   const s = appData.settings || {};
-  document.getElementById('cfgResetHour').value = s.resetHour ?? 5;
-  document.getElementById('cfgFirebaseUrl').value = s.firebaseUrl || 'https://ntt-store-44e54-default-rtdb.asia-southeast1.firebasedatabase.app';
-  const branchEl = document.getElementById('cfgRootBranch');
-  if (branchEl) branchEl.value = s.rootBranch || 'trinh theo dõi kỷ luật';
+  const resetEl = document.getElementById('cfgResetHour');
+  if (resetEl) {
+    resetEl.value = s.resetHour ?? 5;
+  }
+
+  const urlEl = getFirebaseUrlInputEl();
+  if (urlEl) {
+    urlEl.value = s.firebaseUrl || LockInSync.DEFAULT_FIREBASE_URL;
+  }
+
+  const branchEl = getFirebaseBranchInputEl();
+  if (branchEl) {
+    branchEl.value = s.rootBranch || LockInSync.DEFAULT_ROOT_BRANCH;
+  }
+
   renderSyncMetaInfo();
 }
 
 function saveSettings() {
+  const resetEl = document.getElementById('cfgResetHour');
   const now = Date.now();
-  appData.settings.resetHour = Number(document.getElementById('cfgResetHour').value);
+  if (resetEl) {
+    appData.settings.resetHour = Number(resetEl.value);
+  }
   appData.settings.updatedAt = now;
   LockInSync.patchChanges({
     settings: appData.settings
@@ -1599,31 +1635,48 @@ function saveSettings() {
   alert('Đã lưu cài đặt thành công!');
 }
 
-function toggleUserKeyVisibility() {
-  const inp = document.getElementById('cfgRootBranch');
-  const icon = document.getElementById('userKeyEyeIcon');
+function toggleBranchVisibility() {
+  const inp = getFirebaseBranchInputEl();
+  const icon = document.getElementById('branch-eye-icon') || document.getElementById('userKeyEyeIcon');
   if (!inp) return;
   const isHidden = inp.type === 'password';
   inp.type = isHidden ? 'text' : 'password';
   if (icon) {
     icon.innerHTML = isHidden
-      ? '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>'
-      : '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>';
+      ? '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>'
+      : '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>';
   }
 }
 
+// Giữ bí danh tương thích ngược nếu có tham chiếu cũ
+const toggleUserKeyVisibility = toggleBranchVisibility;
+
 async function saveFirebaseConfig(silent = false) {
-  let url = document.getElementById('cfgFirebaseUrl').value.trim().replace(/\/+$/, '');
-  const branch = (document.getElementById('cfgRootBranch')?.value || '').trim().replace(/^\/+|\/+$/g, '') || 'trinh theo dõi kỷ luật';
+  const urlEl = getFirebaseUrlInputEl();
+  const branchEl = getFirebaseBranchInputEl();
+
+  const url = (urlEl?.value ?? appData.settings?.firebaseUrl ?? LockInSync.DEFAULT_FIREBASE_URL)
+    .trim()
+    .replace(/\/+$/, '');
+  const branch = (branchEl?.value ?? appData.settings?.rootBranch ?? LockInSync.DEFAULT_ROOT_BRANCH)
+    .trim()
+    .replace(/^\/+|\/+$/g, '') || LockInSync.DEFAULT_ROOT_BRANCH;
 
   appData.settings.firebaseUrl = url;
   appData.settings.rootBranch = branch;
+  appData.settings.autoSync = true;
   appData.settings.updatedAt = Date.now();
   LockInSync.saveLocalOnly(appData, false);
 
+  if (branchEl && !branchEl.value.trim()) {
+    branchEl.value = branch;
+  }
+
   if (!url) {
     LockInSync.setStatus('local');
-    if (!silent) alert('Đã ngắt kết nối Firebase. Dữ liệu sẽ chỉ lưu cục bộ trên máy.');
+    if (!silent) {
+      showFirebaseSaveFeedback('Đã ngắt kết nối Firebase. Dữ liệu hiện chỉ lưu cục bộ trên máy.', false);
+    }
     return;
   }
 
@@ -1634,9 +1687,37 @@ async function saveFirebaseConfig(silent = false) {
     await LockInSync.runSafeAutoRollover(getBioDateKey());
     LockInSync.watchRemoteTimestamp();
     renderAll();
-    if (!silent) alert('Đã lưu cấu hình và kích hoạt đồng bộ tự động hai chiều!');
+    if (!silent) {
+      showFirebaseSaveFeedback(`✓ Đã lưu cấu hình và đồng bộ tự động hai chiều với nhánh "${branch}"!`, false);
+    }
   } else if (!silent) {
-    alert('Không thể kết nối tới Firebase. Hãy kiểm tra lại URL, tên nhánh hoặc kết nối mạng.');
+    showFirebaseSaveFeedback('Không thể kết nối tới Firebase. Hãy kiểm tra lại URL, tên nhánh hoặc Quy tắc bảo mật (Rules).', true);
+  }
+}
+
+function bindSettingsDOMEvents() {
+  const saveBtn = document.getElementById('save-firebase-config-btn');
+  if (saveBtn) {
+    saveBtn.addEventListener('click', () => saveFirebaseConfig(false));
+  }
+
+  const toggleBtn = document.getElementById('toggle-branch-visibility');
+  if (toggleBtn) {
+    toggleBtn.addEventListener('click', toggleBranchVisibility);
+  }
+
+  const urlEl = getFirebaseUrlInputEl();
+  if (urlEl) {
+    urlEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') saveFirebaseConfig(false);
+    });
+  }
+
+  const branchEl = getFirebaseBranchInputEl();
+  if (branchEl) {
+    branchEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') saveFirebaseConfig(false);
+    });
   }
 }
 
@@ -1910,8 +1991,9 @@ function setupNativeAndroidAndOta() {
     }
   });
 
-  // Bước 1: Hiển thị nhanh từ bộ nhớ đệm cục bộ, TUYỆT ĐỐI KHÔNG đẩy lên Firebase hay chạy rollover trước
+  // Bước 1: Hiển thị nhanh từ bộ nhớ đệm cục bộ, chuẩn hóa & lưu cấu hình mặc định hợp lệ
   appData = LockInSync.loadLocalData();
+  LockInSync.saveLocalOnly(appData, false);
 
   const todayKey = getBioDateKey();
   selectedBioKey = todayKey;
@@ -1919,6 +2001,7 @@ function setupNativeAndroidAndOta() {
   viewYear = tY;
   viewMonth = tM - 1;
 
+  bindSettingsDOMEvents();
   loadSettingsUI();
   restoreActiveWoTimer();
   renderAll();
