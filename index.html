@@ -66,6 +66,16 @@
 
     <div class="sec-title">
       <span class="sec-title-left">
+        <svg class="ico" viewBox="0 0 24 24"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+        <span id="habitSectionTitle">Thói quen hằng ngày</span>
+      </span>
+      <span class="sub" id="dailyHabitCountBadge">0 / 0 Xong</span>
+    </div>
+
+    <div id="dailyHabitList" style="margin-bottom:14px;"></div>
+
+    <div class="sec-title">
+      <span class="sec-title-left">
         <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
         <span id="coreSectionTitle">Việc cần làm hôm nay</span>
       </span>
@@ -82,7 +92,47 @@
     <div id="coreGoalList"></div>
   </div>
 
-  <!-- TAB 2: TẬP LUYỆN -->
+  <!-- TAB 2: THÓI QUEN -->
+  <div id="tab-habits" class="tab-pane">
+    <div style="margin-bottom:10px;">
+      <div style="font-size:1.05rem; font-weight:900; text-transform:uppercase; letter-spacing:0.6px;">Thói Quen Hằng Ngày</div>
+      <div style="font-size:0.72rem; color:var(--muted);">Tự động đổ sang thẻ Hôm nay & quyết định Chuỗi đạt chuẩn</div>
+    </div>
+
+    <div class="forge-card" style="padding:12px;">
+      <input type="text" class="forge-input" id="newHabitInput" placeholder="Tên thói quen mới (VD: Học tiếng Anh 30 phút, Đọc sách 15 trang)..." onkeypress="if(event.key==='Enter') addHabitTemplate()"/>
+      <div style="display:grid; grid-template-columns: 1fr auto; gap:8px; align-items:center;">
+        <select class="forge-input" style="margin-bottom:0; padding:9px 10px; font-size:0.82rem;" id="newHabitFreq" onchange="toggleHabitCustomDaysUI()">
+          <option value="daily">Mỗi ngày (T2 – CN)</option>
+          <option value="weekdays">Ngày trong tuần (T2 – T6)</option>
+          <option value="weekends">Cuối tuần (T7 – CN)</option>
+          <option value="custom">Chọn thứ cụ thể</option>
+        </select>
+        <button type="button" class="filter-chip active" style="border-radius:12px; padding:10px 14px;" onclick="addHabitTemplate()">Thêm thói quen</button>
+      </div>
+      <div id="habitCustomDaysRow" class="habit-custom-days" style="display:none;">
+        <button type="button" class="habit-day-btn active" data-day="1" onclick="toggleCustomDayBtn(this)">T2</button>
+        <button type="button" class="habit-day-btn active" data-day="2" onclick="toggleCustomDayBtn(this)">T3</button>
+        <button type="button" class="habit-day-btn active" data-day="3" onclick="toggleCustomDayBtn(this)">T4</button>
+        <button type="button" class="habit-day-btn active" data-day="4" onclick="toggleCustomDayBtn(this)">T5</button>
+        <button type="button" class="habit-day-btn active" data-day="5" onclick="toggleCustomDayBtn(this)">T6</button>
+        <button type="button" class="habit-day-btn" data-day="6" onclick="toggleCustomDayBtn(this)">T7</button>
+        <button type="button" class="habit-day-btn" data-day="0" onclick="toggleCustomDayBtn(this)">CN</button>
+      </div>
+    </div>
+
+    <div class="sec-title">
+      <span class="sec-title-left">
+        <svg class="ico" viewBox="0 0 24 24"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+        <span>Danh sách thói quen</span>
+      </span>
+      <span class="sub" id="habitsTotalBadge">0 thói quen</span>
+    </div>
+
+    <div id="habitsManagerList"></div>
+  </div>
+
+  <!-- TAB 3: TẬP LUYỆN -->
   <div id="tab-workout" class="tab-pane">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
       <div>
@@ -188,7 +238,7 @@
       </div>
 
       <div style="font-size:0.74rem; color:var(--muted); text-align:center; margin-top:4px;">
-        Ngày đạt chuẩn = Hoàn thành trọn vẹn danh sách việc cần làm của ngày đó.
+        Ngày đạt chuẩn = Hoàn thành trọn vẹn danh sách thói quen hằng ngày của ngày đó.
       </div>
     </div>
 
@@ -304,25 +354,31 @@
 </div>
 
 <nav class="nav-bar">
-  <button class="nav-btn active" onclick="switchTab('home', this)">
+  <button class="nav-btn active" data-tab="home" onclick="switchTab('home', this)">
     <span class="nav-icon">
       <svg viewBox="0 0 24 24"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
     </span>
     <span>Hôm nay</span>
   </button>
-  <button class="nav-btn" onclick="switchTab('workout', this)">
+  <button class="nav-btn" data-tab="habits" onclick="switchTab('habits', this)">
+    <span class="nav-icon">
+      <svg viewBox="0 0 24 24"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+    </span>
+    <span>Thói quen</span>
+  </button>
+  <button class="nav-btn" data-tab="workout" onclick="switchTab('workout', this)">
     <span class="nav-icon">
       <svg viewBox="0 0 24 24"><path d="m6.5 6.5 11 11"/><path d="m21 21-1-1"/><path d="m3 3 1 1"/><path d="m18 22 4-4"/><path d="m2 6 4-4"/><path d="m3 10 7-7"/><path d="m14 21 7-7"/></svg>
     </span>
     <span>Tập luyện</span>
   </button>
-  <button class="nav-btn" onclick="switchTab('stats', this)">
+  <button class="nav-btn" data-tab="stats" onclick="switchTab('stats', this)">
     <span class="nav-icon">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
     </span>
     <span>Mục tiêu</span>
   </button>
-  <button class="nav-btn" onclick="switchTab('settings', this)">
+  <button class="nav-btn" data-tab="settings" onclick="switchTab('settings', this)">
     <span class="nav-icon">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
     </span>

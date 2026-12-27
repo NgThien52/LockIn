@@ -14,6 +14,8 @@
   const STORAGE_KEY = 'focus_os_v1_data';
   const OFFLINE_QUEUE_KEY = 'lockin_offline_queue_v1';
   const DEVICE_ID_KEY = 'lockin_device_id_v1';
+  const ROOT_NODE = 'trinh theo dõi kỷ luật';
+  const LEGACY_ROOT_NODE = 'discipline_tracker';
   const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
   const DEBOUNCE_PUSH_MS = 700;
 
@@ -70,6 +72,8 @@
         userKey: 'ngthien52',
         updatedAt: 0
       },
+      habits: {},
+      habitLogs: {},
       days: {},
       milestones: {},
       workoutV2: {
@@ -138,6 +142,61 @@
     return item;
   }
 
+  function normalizeHabitTemplate(raw, fallbackTs) {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = normalizeId(raw.id, 'habit');
+    const createdAt = Number(raw.createdAt) || extractNumericTimestamp(raw.id, fallbackTs);
+    const updatedAt = Number(raw.updatedAt) || Number(raw.deletedAt) || fallbackTs || createdAt;
+    const deleted = Boolean(raw.deleted);
+    const validFreqs = ['daily', 'weekdays', 'weekends', 'custom'];
+    const frequency = validFreqs.includes(raw.frequency) ? raw.frequency : 'daily';
+    const customDays = Array.isArray(raw.customDays)
+      ? raw.customDays.map(Number).filter(n => !isNaN(n) && n >= 0 && n <= 6)
+      : [];
+
+    const item = {
+      id,
+      title: String(raw.title || raw.text || ''),
+      category: String(raw.category || ''),
+      frequency,
+      customDays,
+      isActive: raw.isActive !== undefined ? Boolean(raw.isActive) : true,
+      order: Number(raw.order) || 0,
+      createdAt,
+      updatedAt,
+      deleted
+    };
+    if (deleted) {
+      item.deletedAt = Number(raw.deletedAt) || updatedAt;
+    }
+    return item;
+  }
+
+  function normalizeHabitLogItem(raw, fallbackTs) {
+    if (!raw || typeof raw !== 'object') return null;
+    const date = String(raw.date || '');
+    const habitId = String(raw.habitId || '');
+    const id = raw.id ? String(raw.id) : (date && habitId ? `${date}_${habitId}` : generateId('hlog'));
+    const updatedAt = Number(raw.updatedAt) || Number(raw.completedAt) || fallbackTs || Date.now();
+    const completed = Boolean(raw.completed);
+    const item = {
+      id,
+      date,
+      habitId,
+      titleSnapshot: String(raw.titleSnapshot || ''),
+      completed,
+      updatedAt
+    };
+    if (completed && raw.completedAt) {
+      item.completedAt = Number(raw.completedAt);
+    }
+    if (raw.deleted) {
+      item.deleted = true;
+      item.deletedAt = Number(raw.deletedAt) || updatedAt;
+    }
+    return item;
+  }
+
   function normalizeStepItem(raw, fallbackTs) {
     if (!raw || typeof raw !== 'object') return null;
     const id = normalizeId(raw.id, 'step');
@@ -147,6 +206,7 @@
     const item = {
       id,
       text: String(raw.text || ''),
+      deadline: String(raw.deadline || ''),
       done: Boolean(raw.done),
       createdAt,
       updatedAt,
@@ -290,6 +350,30 @@
         };
       });
     }
+
+    const rawHabits = raw.habits;
+    const habitList = Array.isArray(rawHabits) ? rawHabits : (isPlainObject(rawHabits) ? Object.values(rawHabits) : []);
+    habitList.forEach(h => {
+      const norm = normalizeHabitTemplate(h, fallbackTs);
+      if (norm) {
+        const existing = base.habits[norm.id];
+        if (!existing || norm.updatedAt > existing.updatedAt || (norm.updatedAt === existing.updatedAt && norm.deleted)) {
+          base.habits[norm.id] = norm;
+        }
+      }
+    });
+
+    const rawHabitLogs = raw.habitLogs;
+    const logList = Array.isArray(rawHabitLogs) ? rawHabitLogs : (isPlainObject(rawHabitLogs) ? Object.values(rawHabitLogs) : []);
+    logList.forEach(l => {
+      const norm = normalizeHabitLogItem(l, fallbackTs);
+      if (norm) {
+        const existing = base.habitLogs[norm.id];
+        if (!existing || norm.updatedAt >= existing.updatedAt) {
+          base.habitLogs[norm.id] = norm;
+        }
+      }
+    });
 
     const rawMilestones = raw.milestones;
     const msList = Array.isArray(rawMilestones) ? rawMilestones : (isPlainObject(rawMilestones) ? Object.values(rawMilestones) : []);
@@ -478,6 +562,22 @@
       };
     });
 
+    merged.habits = mergeRecordMap(loc.habits, rem.habits, {
+      queuedIds: getQueuedIdsForPrefix(queue, 'habits/'),
+      remoteHasData,
+      remoteLastUpdated,
+      pathPrefix: 'habits/',
+      queue
+    });
+
+    merged.habitLogs = mergeRecordMap(loc.habitLogs, rem.habitLogs, {
+      queuedIds: getQueuedIdsForPrefix(queue, 'habitLogs/'),
+      remoteHasData,
+      remoteLastUpdated,
+      pathPrefix: 'habitLogs/',
+      queue
+    });
+
     merged.milestones = mergeRecordMap(loc.milestones, rem.milestones, {
       queuedIds: getQueuedIdsForPrefix(queue, 'milestones/'),
       remoteHasData,
@@ -542,6 +642,14 @@
           deletePaths[`days/${dateKey}/sessions/${id}`] = null;
         }
       });
+    });
+
+    Object.keys(data.habits || {}).forEach(id => {
+      const h = data.habits[id];
+      if (h && h.deleted && (Number(h.deletedAt) || Number(h.updatedAt) || 0) < cutoff) {
+        delete data.habits[id];
+        deletePaths[`habits/${id}`] = null;
+      }
     });
 
     Object.keys(data.milestones || {}).forEach(id => {
@@ -617,8 +725,19 @@
       const url = (data?.settings?.firebaseUrl || '').trim().replace(/\/+$/, '');
       const key = (data?.settings?.userKey || 'ngthien52').trim() || 'ngthien52';
       if (!url) return null;
-      const suffix = subPath ? `/${subPath.replace(/^\/+/, '')}` : '';
-      return `${url}/discipline_tracker/${encodeURIComponent(key)}${suffix}.json`;
+      const suffix = subPath ? `/${subPath.split('/').map(seg => encodeURIComponent(seg)).join('/')}` : '';
+      return `${url}/${encodeURIComponent(ROOT_NODE)}/${encodeURIComponent(key)}${suffix}.json`;
+    },
+
+    getLegacyFallbackEndpoints() {
+      const data = this.getAppData ? this.getAppData() : null;
+      const url = (data?.settings?.firebaseUrl || '').trim().replace(/\/+$/, '');
+      const key = (data?.settings?.userKey || 'ngthien52').trim() || 'ngthien52';
+      if (!url) return [];
+      return [
+        `${url}/${encodeURIComponent(LEGACY_ROOT_NODE)}/${encodeURIComponent(key)}.json`,
+        `${url}/${encodeURIComponent(ROOT_NODE)}.json`
+      ];
     },
 
     hasFirebaseConfig() {
@@ -822,7 +941,22 @@
       try {
         const res = await fetch(`${endpoint}?t=${Date.now()}`, { cache: 'no-store' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const remoteRaw = await res.json();
+        let remoteRaw = await res.json();
+
+        // Nếu nhánh "trinh theo dõi kỷ luật/{userKey}" chưa có dữ liệu, kiểm tra an toàn nhánh cũ để migrate không mất dữ liệu
+        if (!remoteRaw || typeof remoteRaw !== 'object' || Object.keys(remoteRaw).length === 0) {
+          for (const fallbackUrl of this.getLegacyFallbackEndpoints()) {
+            try {
+              const fbRes = await fetch(`${fallbackUrl}?t=${Date.now()}`, { cache: 'no-store' });
+              if (!fbRes.ok) continue;
+              const fbData = await fbRes.json();
+              if (fbData && typeof fbData === 'object' && (fbData.days || fbData.milestones || fbData.workoutV2 || fbData.habits)) {
+                remoteRaw = fbData;
+                break;
+              }
+            } catch (err) {}
+          }
+        }
 
         const localData = this.getAppData ? this.getAppData() : this.loadLocalData();
         const queue = forceRemote ? {} : loadOfflineQueue();
@@ -856,7 +990,25 @@
         this.isSyncing = false;
 
         if (needsSchemaUpgradePush) {
-          await this.pushFullSnapshot(merged);
+          const now = Date.now();
+          merged.lastUpdated = Math.max(now, merged.lastUpdated || 0);
+          merged.meta.lastModifiedBy = DEVICE_ID;
+          merged.meta.lastSyncedAt = now;
+          merged.meta.schemaVersion = 2;
+          this.saveLocalOnly(merged, false);
+          // Dùng PATCH từng nhánh chuẩn để migrate an toàn mà không ghi đè/xóa mất các khóa khác
+          const migratePayload = {
+            days: merged.days,
+            milestones: merged.milestones,
+            habits: merged.habits,
+            habitLogs: merged.habitLogs,
+            workoutV2: merged.workoutV2,
+            settings: merged.settings,
+            meta: merged.meta,
+            lastUpdated: merged.lastUpdated
+          };
+          const ok = await this.sendPatchToFirebase(migratePayload);
+          if (ok) saveOfflineQueue({});
         } else {
           const pending = { ...queue, ...purgePaths };
           if (Object.keys(pending).length > 0) {

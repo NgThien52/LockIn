@@ -83,41 +83,172 @@ function getActiveSessionsForDay(bioKey) {
     .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
 }
 
+function parseIsoDateUtc(dateStr) {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return Date.UTC(y, m - 1, d);
+}
+
+function getGoalCompletionRatio(ms) {
+  const steps = getActiveSteps(ms);
+  if (steps.length === 0) return 0;
+  const doneCnt = steps.filter(s => s.done).length;
+  return doneCnt / steps.length;
+}
+
+function sortGoalsByDeadline(list) {
+  return [...list].sort((a, b) => {
+    const aTime = parseIsoDateUtc(a.deadline);
+    const bTime = parseIsoDateUtc(b.deadline);
+
+    if (aTime !== null && bTime !== null) {
+      if (aTime !== bTime) return aTime - bTime;
+      const aRatio = getGoalCompletionRatio(a);
+      const bRatio = getGoalCompletionRatio(b);
+      if (aRatio !== bRatio) return aRatio - bRatio;
+      return (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0);
+    }
+    if (aTime !== null) return -1;
+    if (bTime !== null) return 1;
+    return (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0);
+  });
+}
+
 function getActiveMilestones() {
   if (!appData.milestones || typeof appData.milestones !== 'object') return [];
-  return Object.values(appData.milestones)
-    .filter(m => m && !m.deleted)
-    .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+  const active = Object.values(appData.milestones).filter(m => m && !m.deleted);
+  return sortGoalsByDeadline(active);
 }
 
 function getActiveSteps(ms) {
   if (!ms || !ms.steps || typeof ms.steps !== 'object') return [];
   return Object.values(ms.steps)
     .filter(st => st && !st.deleted)
-    .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
+    .sort((a, b) => {
+      const aDl = parseIsoDateUtc(a.deadline);
+      const bDl = parseIsoDateUtc(b.deadline);
+      if (!a.done && !b.done) {
+        if (aDl !== null && bDl !== null && aDl !== bDl) return aDl - bDl;
+        if (aDl !== null && bDl === null) return -1;
+        if (aDl === null && bDl !== null) return 1;
+      }
+      return (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0);
+    });
 }
 
-function getActiveWorkoutHistory() {
-  const histMap = appData.workoutV2?.history;
-  if (!histMap || typeof histMap !== 'object') return [];
-  return Object.values(histMap)
+/* ==================== THÓI QUEN HẰNG NGÀY & CÔNG THỨC CHUỖI MỚI ==================== */
+function getActiveHabits() {
+  if (!appData.habits || typeof appData.habits !== 'object') return [];
+  return Object.values(appData.habits)
     .filter(h => h && !h.deleted)
-    .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+    .sort((a, b) => {
+      const ordDiff = (Number(a.order) || 0) - (Number(b.order) || 0);
+      if (ordDiff !== 0) return ordDiff;
+      return (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0);
+    });
+}
+
+function doesHabitApplyToDate(habit, dateISO) {
+  if (!habit || habit.deleted || !habit.isActive) return false;
+  const [y, m, d] = dateISO.split('-').map(Number);
+  const dow = new Date(y, m - 1, d).getDay(); // 0 = CN, 1..6 = T2..T7
+  const freq = habit.frequency || 'daily';
+
+  if (freq === 'daily') return true;
+  if (freq === 'weekdays') return dow >= 1 && dow <= 5;
+  if (freq === 'weekends') return dow === 0 || dow === 6;
+  if (freq === 'custom') {
+    const days = Array.isArray(habit.customDays) ? habit.customDays : [];
+    return days.includes(dow);
+  }
+  return true;
+}
+
+function getHabitsForDate(dateISO) {
+  const todayKey = getBioDateKey();
+  const logsMap = (appData.habitLogs && typeof appData.habitLogs === 'object') ? appData.habitLogs : {};
+  const habitsMap = (appData.habits && typeof appData.habits === 'object') ? appData.habits : {};
+
+  if (dateISO < todayKey) {
+    // Ngày quá khứ: dựa trên bản ghi habitLogs đã lưu của ngày đó để bảo toàn lịch sử chuỗi
+    const dayLogs = Object.values(logsMap)
+      .filter(l => l && !l.deleted && l.date === dateISO);
+
+    if (dayLogs.length > 0) {
+      return dayLogs
+        .map(l => ({
+          habitId: l.habitId,
+          title: l.titleSnapshot || habitsMap[l.habitId]?.title || 'Thói quen',
+          completed: Boolean(l.completed),
+          order: Number(habitsMap[l.habitId]?.order) || 0,
+          createdAt: Number(habitsMap[l.habitId]?.createdAt) || 0
+        }))
+        .sort((a, b) => (a.order - b.order) || (a.createdAt - b.createdAt));
+    }
+    return [];
+  }
+
+  // Hôm nay & tương lai: tự động lấy từ danh sách thói quen đang bật khớp tần suất
+  return getActiveHabits()
+    .filter(h => doesHabitApplyToDate(h, dateISO))
+    .map(h => {
+      const logId = `${dateISO}_${h.id}`;
+      const log = logsMap[logId];
+      return {
+        habitId: h.id,
+        title: h.title,
+        completed: Boolean(log && !log.deleted && log.completed),
+        order: Number(h.order) || 0,
+        createdAt: Number(h.createdAt) || 0
+      };
+    });
 }
 
 function isDayHitStandard(bioKey) {
-  const goals = getActiveGoalsForDay(bioKey);
-  if (goals.length === 0) return false;
-  return goals.every(g => g.done);
+  const habitsForDay = getHabitsForDate(bioKey);
+  if (habitsForDay.length === 0) return false;
+  return habitsForDay.every(h => h.completed);
 }
 
 function calculateCoreStreak() {
+  const todayKey = getBioDateKey();
   let streak = 0;
-  let checkKey = getBioDateKey();
-  if (isDayHitStandard(checkKey)) streak++;
-  checkKey = shiftBioKey(checkKey, -1);
+
+  if (isDayHitStandard(todayKey)) {
+    streak = 1;
+  }
+
+  let checkKey = shiftBioKey(todayKey, -1);
   while (isDayHitStandard(checkKey)) {
     streak++;
+    checkKey = shiftBioKey(checkKey, -1);
+  }
+  return streak;
+}
+
+function calculateHabitStreak(habit) {
+  if (!habit || habit.deleted) return 0;
+  const logsMap = (appData.habitLogs && typeof appData.habitLogs === 'object') ? appData.habitLogs : {};
+  const todayKey = getBioDateKey();
+  let streak = 0;
+
+  const todayLog = logsMap[`${todayKey}_${habit.id}`];
+  if (todayLog && !todayLog.deleted && todayLog.completed) {
+    streak = 1;
+  }
+
+  let checkKey = shiftBioKey(todayKey, -1);
+  for (let i = 0; i < 365; i++) {
+    const log = logsMap[`${checkKey}_${habit.id}`];
+    if (log && !log.deleted && log.completed) {
+      streak++;
+      checkKey = shiftBioKey(checkKey, -1);
+      continue;
+    }
+    // Nếu ngày đó có áp dụng thói quen nhưng không hoàn thành -> dừng chuỗi
+    if (doesHabitApplyToDate({ ...habit, isActive: true }, checkKey)) {
+      break;
+    }
     checkKey = shiftBioKey(checkKey, -1);
   }
   return streak;
@@ -221,10 +352,17 @@ function manualSyncClick() {
       }
     });
   } else {
-    switchTab('settings', document.querySelectorAll('.nav-btn')[3]);
+    switchTab('settings', document.querySelector('.nav-btn[data-tab="settings"]'));
   }
 }
 
+function getActiveWorkoutHistory() {
+  const histMap = appData.workoutV2?.history;
+  if (!histMap || typeof histMap !== 'object') return [];
+  return Object.values(histMap)
+    .filter(h => h && !h.deleted)
+    .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+}
 /* ==================== CÂU NÓI ĐỘNG LỰC MỖI NGÀY ==================== */
 function renderDailyQuote() {
   const box = document.getElementById('dailyQuoteBox');
@@ -463,13 +601,11 @@ function getDeadlineBadgeHTML(ms, pct, todayKey) {
   const diffDays = Math.round((Date.UTC(dy, dm - 1, dd) - Date.UTC(ty, tm - 1, td)) / 86400000);
   const dateLabel = `${String(dd).padStart(2, '0')}/${String(dm).padStart(2, '0')}/${dy}`;
 
-  if (diffDays < 0) {
-    return `<span class="ms-deadline-pill urgent" onclick="editMilestoneDeadline('${safeId}')">Quá hạn ${Math.abs(diffDays)} ngày (${dateLabel})</span>`;
+  if (diffDays <= 0) {
+    const label = diffDays === 0 ? `Hạn chót HÔM NAY (${dateLabel})` : `Quá hạn ${Math.abs(diffDays)} ngày (${dateLabel})`;
+    return `<span class="ms-deadline-pill urgent" onclick="editMilestoneDeadline('${safeId}')">${label}</span>`;
   }
-  if (diffDays === 0) {
-    return `<span class="ms-deadline-pill urgent" onclick="editMilestoneDeadline('${safeId}')">Hạn chót HÔM NAY (${dateLabel})</span>`;
-  }
-  const cls = diffDays <= 7 ? 'urgent' : (diffDays <= 30 ? 'warn' : '');
+  const cls = diffDays < 7 ? 'warn' : '';
   return `<span class="ms-deadline-pill ${cls}" onclick="editMilestoneDeadline('${safeId}')">Còn ${diffDays} ngày • Đích ${dateLabel}</span>`;
 }
 
@@ -557,6 +693,239 @@ function renderMilestonesAndStats() {
   }).join('');
 }
 
+/* ==================== TAB THÓI QUEN & ĐỔ DỮ LIỆU SANG HÔM NAY ==================== */
+function formatHabitFrequencyLabel(habit) {
+  const freq = habit.frequency || 'daily';
+  if (freq === 'daily') return 'Mỗi ngày';
+  if (freq === 'weekdays') return 'T2 – T6';
+  if (freq === 'weekends') return 'T7 – CN';
+  if (freq === 'custom') {
+    const map = { 1: 'T2', 2: 'T3', 3: 'T4', 4: 'T5', 5: 'T6', 6: 'T7', 0: 'CN' };
+    const order = [1, 2, 3, 4, 5, 6, 0];
+    const days = Array.isArray(habit.customDays) ? habit.customDays : [];
+    const labels = order.filter(d => days.includes(d)).map(d => map[d]);
+    return labels.length > 0 ? labels.join(', ') : 'Chưa chọn thứ';
+  }
+  return 'Mỗi ngày';
+}
+
+function toggleHabitCustomDaysUI() {
+  const freqEl = document.getElementById('newHabitFreq');
+  const rowEl = document.getElementById('habitCustomDaysRow');
+  if (!freqEl || !rowEl) return;
+  rowEl.style.display = freqEl.value === 'custom' ? 'grid' : 'none';
+}
+
+function toggleCustomDayBtn(btn) {
+  if (btn) btn.classList.toggle('active');
+}
+
+function addHabitTemplate() {
+  const inp = document.getElementById('newHabitInput');
+  const freqEl = document.getElementById('newHabitFreq');
+  if (!inp || !freqEl) return;
+
+  const title = inp.value.trim();
+  if (!title) return;
+
+  const frequency = freqEl.value || 'daily';
+  let customDays = [];
+  if (frequency === 'custom') {
+    customDays = Array.from(document.querySelectorAll('#habitCustomDaysRow .habit-day-btn.active'))
+      .map(btn => Number(btn.getAttribute('data-day')))
+      .filter(n => !isNaN(n));
+    if (customDays.length === 0) {
+      return alert('Hãy chọn ít nhất 1 ngày trong tuần cho thói quen này!');
+    }
+  }
+
+  if (!appData.habits || typeof appData.habits !== 'object') {
+    appData.habits = {};
+  }
+
+  const now = Date.now();
+  const id = LockInSync.generateId('habit');
+  const existingCount = getActiveHabits().length;
+  const habit = {
+    id,
+    title,
+    category: '',
+    frequency,
+    customDays,
+    isActive: true,
+    order: existingCount,
+    createdAt: now,
+    updatedAt: now,
+    deleted: false
+  };
+
+  appData.habits[id] = habit;
+  inp.value = '';
+  renderAll();
+  LockInSync.patchChanges({
+    [`habits/${id}`]: habit
+  });
+}
+
+function toggleHabitActive(habitId) {
+  const habit = appData.habits?.[habitId];
+  if (!habit || habit.deleted) return;
+
+  const now = Date.now();
+  habit.isActive = !habit.isActive;
+  habit.updatedAt = now;
+  renderAll();
+  LockInSync.patchChanges({
+    [`habits/${habitId}/isActive`]: habit.isActive,
+    [`habits/${habitId}/updatedAt`]: now
+  });
+}
+
+function editHabitTemplate(habitId) {
+  const habit = appData.habits?.[habitId];
+  if (!habit || habit.deleted) return;
+
+  const nextTitle = prompt('Chỉnh sửa tên thói quen:', habit.title || '');
+  if (nextTitle === null) return;
+  const trimmed = nextTitle.trim();
+  if (!trimmed) return;
+
+  const now = Date.now();
+  habit.title = trimmed;
+  habit.updatedAt = now;
+  renderAll();
+  LockInSync.patchChanges({
+    [`habits/${habitId}/title`]: trimmed,
+    [`habits/${habitId}/updatedAt`]: now
+  });
+}
+
+function deleteHabitTemplate(habitId) {
+  if (!confirm('Xóa thói quen này? (Lịch sử các ngày trước vẫn được giữ nguyên)')) return;
+  const habit = appData.habits?.[habitId];
+  if (!habit) return;
+
+  const now = Date.now();
+  habit.deleted = true;
+  habit.deletedAt = now;
+  habit.updatedAt = now;
+  renderAll();
+  LockInSync.patchChanges({
+    [`habits/${habitId}/deleted`]: true,
+    [`habits/${habitId}/deletedAt`]: now,
+    [`habits/${habitId}/updatedAt`]: now
+  });
+}
+
+function toggleDailyHabit(dateISO, habitId, titleSnapshot) {
+  if (!appData.habitLogs || typeof appData.habitLogs !== 'object') {
+    appData.habitLogs = {};
+  }
+  const logId = `${dateISO}_${habitId}`;
+  const existing = appData.habitLogs[logId];
+  const nextCompleted = !(existing && !existing.deleted && existing.completed);
+  const now = Date.now();
+
+  const logEntry = {
+    id: logId,
+    date: dateISO,
+    habitId,
+    titleSnapshot: titleSnapshot || existing?.titleSnapshot || appData.habits?.[habitId]?.title || 'Thói quen',
+    completed: nextCompleted,
+    updatedAt: now
+  };
+  if (nextCompleted) {
+    logEntry.completedAt = now;
+  }
+
+  appData.habitLogs[logId] = logEntry;
+  renderAll();
+  LockInSync.patchChanges({
+    [`habitLogs/${logId}`]: logEntry
+  });
+}
+
+function renderHabitsTab() {
+  const listEl = document.getElementById('habitsManagerList');
+  const badgeEl = document.getElementById('habitsTotalBadge');
+  if (!listEl) return;
+
+  const habits = getActiveHabits();
+  if (badgeEl) badgeEl.textContent = `${habits.length} thói quen`;
+
+  if (habits.length === 0) {
+    listEl.innerHTML = `<div class="forge-card" style="text-align:center; color:var(--muted); font-size:0.82rem;">Chưa có thói quen nào. Thêm thói quen ở trên để tự động đổ sang thẻ Hôm nay và tính Chuỗi đạt chuẩn!</div>`;
+    return;
+  }
+
+  listEl.innerHTML = habits.map(h => {
+    const safeId = escapeJsArg(h.id);
+    const freqLabel = formatHabitFrequencyLabel(h);
+    const streak = calculateHabitStreak(h);
+    return `
+      <div class="habit-card ${h.isActive ? '' : 'paused'}">
+        <div style="flex:1; min-width:0;">
+          <div style="font-weight:800; font-size:0.9rem; color:var(--text); word-break:break-word;">${escapeHTML(h.title)}</div>
+          <div class="habit-meta">
+            <span class="habit-badge">${escapeHTML(freqLabel)}</span>
+            <span class="habit-badge streak">Chuỗi: ${streak} ngày liên tiếp</span>
+          </div>
+        </div>
+        <div class="habit-actions">
+          <label class="habit-switch" title="${h.isActive ? 'Đang bật — bấm để tạm ngưng' : 'Đang tạm ngưng — bấm để bật lại'}">
+            <input type="checkbox" ${h.isActive ? 'checked' : ''} onchange="toggleHabitActive('${safeId}')"/>
+            <span class="habit-slider"></span>
+          </label>
+          <button type="button" class="filter-chip" style="padding:5px 8px;" onclick="editHabitTemplate('${safeId}')" title="Sửa tên">Sửa</button>
+          <button type="button" class="filter-chip" style="padding:5px 7px;" onclick="deleteHabitTemplate('${safeId}')" title="Xóa thói quen">${ICON_X}</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function renderDailyHabitsOnHome(todayKey) {
+  const listEl = document.getElementById('dailyHabitList');
+  const badgeEl = document.getElementById('dailyHabitCountBadge');
+  const titleEl = document.getElementById('habitSectionTitle');
+  if (!listEl || !badgeEl) return;
+
+  const isToday = selectedBioKey === todayKey;
+  const [, selM, selD] = selectedBioKey.split('-');
+  if (titleEl) {
+    titleEl.textContent = isToday ? 'Thói quen hằng ngày' : `Thói quen ngày ${selD}/${selM}`;
+  }
+
+  const habitsForDay = getHabitsForDate(selectedBioKey);
+  const doneCnt = habitsForDay.filter(h => h.completed).length;
+  badgeEl.textContent = `${doneCnt} / ${habitsForDay.length} Xong`;
+
+  if (habitsForDay.length === 0) {
+    listEl.innerHTML = `<div class="forge-card" style="text-align:center; color:var(--muted); font-size:0.8rem; padding:12px;">${selectedBioKey < todayKey ? 'Không có bản ghi thói quen nào trong ngày này.' : 'Chưa có thói quen nào được bật cho hôm nay. Hãy mở thẻ Thói quen để tạo!'}</div>`;
+    return;
+  }
+
+  const safeDate = escapeJsArg(selectedBioKey);
+  listEl.innerHTML = habitsForDay.map(h => {
+    const safeHabitId = escapeJsArg(h.habitId);
+    const safeTitle = escapeJsArg(h.title);
+    return `
+      <div class="goal-item habit-daily-item ${h.completed ? 'done' : ''}">
+        <div class="goal-left" onclick="toggleDailyHabit('${safeDate}', '${safeHabitId}', '${safeTitle}')">
+          <div class="goal-ring">${h.completed ? ICON_CHECK : ''}</div>
+          <div>
+            <div class="goal-text" style="font-weight:700; font-size:0.9rem;">${escapeHTML(h.title)}</div>
+            <div class="habit-daily-tag">
+              <svg class="ico ico-sm" style="width:11px;height:11px;" viewBox="0 0 24 24"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+              <span>Thói quen tính chuỗi</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
 /* ==================== CALENDAR & HOME RENDER ==================== */
 function renderMonthCalendar(todayKey) {
   const [tY, tM] = todayKey.split('-').map(Number);
@@ -599,8 +968,9 @@ function renderMonthCalendar(todayKey) {
 
     const key = formatKey(cellYear, cellMonth, cellDay);
     const activeGoals = getActiveGoalsForDay(key);
-    const hasItem = activeGoals.length > 0;
-    const hitStd = hasItem && activeGoals.every(g => g.done);
+    const habitsForDay = getHabitsForDate(key);
+    const hasItem = activeGoals.length > 0 || habitsForDay.length > 0;
+    const hitStd = isDayHitStandard(key);
     const isSelected = key === selectedBioKey;
     const isRealToday = key === todayKey;
 
@@ -622,14 +992,16 @@ function renderAll() {
 
   renderDailyQuote();
   renderMonthCalendar(todayKey);
+  renderDailyHabitsOnHome(todayKey);
 
   const viewGoals = getActiveGoalsForDay(selectedBioKey);
   const todayGoals = getActiveGoalsForDay(todayKey);
+  const todayHabits = getHabitsForDate(todayKey);
   const [, selM, selD] = selectedBioKey.split('-');
 
-  const todayCoreDone = todayGoals.filter(g => g.done).length;
-  const todayCoreTotal = todayGoals.length;
-  document.getElementById('headerCoreBadge').textContent = `${todayCoreDone}/${todayCoreTotal} xong`;
+  const todayDone = todayGoals.filter(g => g.done).length + todayHabits.filter(h => h.completed).length;
+  const todayTotal = todayGoals.length + todayHabits.length;
+  document.getElementById('headerCoreBadge').textContent = `${todayDone}/${todayTotal} xong`;
 
   document.getElementById('coreSectionTitle').textContent = isToday
     ? 'Việc cần làm hôm nay'
@@ -652,6 +1024,7 @@ function renderAll() {
       `;
     }).join('');
 
+  renderHabitsTab();
   renderWorkoutTab();
   renderMilestonesAndStats();
   renderSyncMetaInfo();
