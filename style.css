@@ -1143,6 +1143,156 @@ button:active { transform: scale(0.96); }
   flex-wrap: wrap;
   gap: 6px;
 }
+/* Workout Catalog & Accordion 1-Row List */
+.wo-catalog-box {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.wo-catalog-hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--fire-bright);
+  flex-wrap: wrap;
+}
+.wo-catalog-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.wo-cat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  padding: 4px 8px 4px 10px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.wo-cat-chip.in-day {
+  border-color: rgba(16, 185, 129, 0.5);
+  background: rgba(16, 185, 129, 0.1);
+}
+.wo-cat-btn {
+  background: var(--surface-3);
+  border: none;
+  color: var(--text);
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-size: 0.76rem;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.wo-cat-btn.add {
+  background: var(--fire);
+  color: #1a1d24;
+}
+.wo-cat-btn.del {
+  background: transparent;
+  color: var(--muted);
+}
+
+.wo-acc-item {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  margin: 6px;
+  overflow: hidden;
+  transition: border-color 180ms ease;
+}
+.wo-acc-item.open {
+  border-color: rgba(255, 107, 0, 0.5);
+}
+.wo-acc-item.all-done {
+  border-color: rgba(16, 185, 129, 0.45);
+}
+.wo-acc-hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 7px 10px;
+  cursor: pointer;
+}
+.wo-acc-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.wo-acc-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--fire);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #1a1d24;
+  font-size: 0.7rem;
+  font-weight: 900;
+}
+.wo-acc-item.all-done .wo-acc-dot {
+  background: var(--green);
+  border-color: var(--green);
+}
+.wo-acc-title-wrap {
+  min-width: 0;
+  flex: 1;
+}
+.wo-acc-name {
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wo-acc-sub {
+  font-size: 0.66rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wo-acc-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.wo-acc-prog {
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: var(--fire-bright);
+  background: var(--fire-dim);
+  padding: 2px 7px;
+  border-radius: 99px;
+}
+.wo-acc-item.all-done .wo-acc-prog {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.16);
+}
+.wo-acc-body {
+  padding: 0 10px 9px;
+  border-top: 1px dashed rgba(75, 83, 102, 0.55);
+  animation: itemSlideIn 220ms var(--ease-spring);
+}
 .wo-ex-card {
   background: var(--surface-2);
   border: 1px solid var(--border);

@@ -7,7 +7,7 @@
   <title>Lock In - Phát Triển Bản Thân</title>
   <link rel="icon" type="image/png" href="./logo.png" />
   <link rel="apple-touch-icon" href="./logo.png" />
-  <link rel="stylesheet" href="./style.css?v=1.3.2" />
+  <link rel="stylesheet" href="./style.css?v=1.4.0" />
 </head>
 <body>
 
@@ -198,19 +198,24 @@
 
     <div class="forge-card" style="padding:11px 12px; margin-bottom:10px;">
       <div class="wo-muscle-chips" id="woMuscleChips">
-        <button type="button" class="quick-habit-chip" onclick="pickWorkoutMuscle('Ngực')">Ngực</button>
-        <button type="button" class="quick-habit-chip" onclick="pickWorkoutMuscle('Lưng')">Lưng</button>
-        <button type="button" class="quick-habit-chip" onclick="pickWorkoutMuscle('Vai')">Vai</button>
-        <button type="button" class="quick-habit-chip" onclick="pickWorkoutMuscle('Tay')">Tay</button>
-        <button type="button" class="quick-habit-chip" onclick="pickWorkoutMuscle('Chân')">Chân</button>
-        <button type="button" class="quick-habit-chip" onclick="pickWorkoutMuscle('Bụng')">Bụng</button>
+        <button type="button" class="filter-chip active" data-muscle="Ngực" onclick="selectWorkoutMuscleGroup('Ngực', this)">Ngực</button>
+        <button type="button" class="filter-chip" data-muscle="Lưng" onclick="selectWorkoutMuscleGroup('Lưng', this)">Lưng</button>
+        <button type="button" class="filter-chip" data-muscle="Vai" onclick="selectWorkoutMuscleGroup('Vai', this)">Vai</button>
+        <button type="button" class="filter-chip" data-muscle="Tay" onclick="selectWorkoutMuscleGroup('Tay', this)">Tay</button>
+        <button type="button" class="filter-chip" data-muscle="Chân" onclick="selectWorkoutMuscleGroup('Chân', this)">Chân</button>
+        <button type="button" class="filter-chip" data-muscle="Bụng" onclick="selectWorkoutMuscleGroup('Bụng', this)">Bụng</button>
       </div>
-      <div style="display:grid; grid-template-columns: 0.9fr 1.4fr auto; gap:6px; margin-top:8px;">
-        <input type="text" class="forge-input" style="margin-bottom:0; padding:8px 10px; font-size:0.78rem;" id="woGroupInput" placeholder="Nhóm cơ (Ngực)"/>
-        <input type="text" class="forge-input" style="margin-bottom:0; padding:8px 10px; font-size:0.78rem;" id="woExInput" placeholder="Tên bài tập mới..." onkeydown="if(event.key==='Enter'){ event.preventDefault(); addWorkoutExercise(); }"/>
-        <button class="filter-chip active" style="border-radius:10px; padding:0 12px;" onclick="addWorkoutExercise()" title="Thêm bài tập">
-          <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-        </button>
+
+      <div class="wo-catalog-box" id="woCatalogBox">
+        <div class="wo-catalog-hdr">
+          <span id="woCatalogTitle">Kho bài tập Ngực</span>
+          <span style="font-size:0.66rem; color:var(--muted);">Bấm nhóm cơ ở trên để tự nạp vào ngày</span>
+        </div>
+        <div class="wo-catalog-chips" id="woCatalogChips"></div>
+        <div style="display:flex; gap:6px; margin-top:8px;">
+          <input type="text" class="forge-input" style="margin-bottom:0; padding:7px 10px; font-size:0.78rem;" id="woCatalogInput" placeholder="Thêm bài mới vào kho Ngực..." onkeydown="if(event.key==='Enter'){ event.preventDefault(); addCatalogExercise(); }"/>
+          <button type="button" class="filter-chip active" style="border-radius:10px; padding:0 12px; font-size:0.74rem;" onclick="addCatalogExercise()">Lưu vào kho</button>
+        </div>
       </div>
     </div>
 
@@ -435,10 +440,10 @@
       <div class="ota-version-row">
         <div>
           <div style="font-size:0.8rem; font-weight:800; color:var(--text);">
-            Phiên bản ứng dụng: <span id="otaVersionLabel" style="color:var(--fire-bright);">v1.3.2</span>
+            Phiên bản ứng dụng: <span id="otaVersionLabel" style="color:var(--fire-bright);">v1.4.0</span>
           </div>
           <div id="otaStatusLabel" style="font-size:0.72rem; color:var(--muted); margin-top:3px;">
-            Đang dùng bản v1.3.2
+            Đang dùng bản v1.4.0
           </div>
         </div>
         <button type="button" class="filter-chip active" id="checkOtaBtn" style="padding:8px 12px;" onclick="LockInOTA.checkForUpdates(true)">
@@ -487,9 +492,9 @@
 </nav>
 
 <script src="./quotes.js"></script>
-<script src="./sync.js?v=1.3.2"></script>
-<script src="./notifications.js?v=1.3.2"></script>
-<script src="./ota-updater.js?v=1.3.2"></script>
-<script src="./app.js?v=1.3.2"></script>
+<script src="./sync.js?v=1.4.0"></script>
+<script src="./notifications.js?v=1.4.0"></script>
+<script src="./ota-updater.js?v=1.4.0"></script>
+<script src="./app.js?v=1.4.0"></script>
 </body>
 </html>

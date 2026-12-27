@@ -79,6 +79,8 @@
       milestones: {},
       workoutTemplates: {},
       workoutSessions: {},
+      workoutCatalog: {},
+      workoutDaySchedules: {},
       workoutV2: {
         days: { '1': [], '2': [], '3': [], '4': [], '5': [], '6': [], '0': [] },
         history: {},
@@ -272,6 +274,65 @@
     return item;
   }
 
+  function normalizeWorkoutCatalogItem(raw, fallbackTs) {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = normalizeId(raw.id, 'wcat');
+    const createdAt = Number(raw.createdAt) || extractNumericTimestamp(raw.id, fallbackTs);
+    const updatedAt = Number(raw.updatedAt) || Number(raw.deletedAt) || fallbackTs || createdAt;
+    const deleted = Boolean(raw.deleted);
+    const item = {
+      id,
+      muscleGroup: String(raw.muscleGroup || raw.muscle || 'Ngực'),
+      name: String(raw.name || raw.exerciseName || '').trim(),
+      defaultSets: Math.max(1, parseInt(raw.defaultSets, 10) || 3),
+      createdAt,
+      updatedAt,
+      deleted
+    };
+    if (deleted) {
+      item.deletedAt = Number(raw.deletedAt) || updatedAt;
+    }
+    return item;
+  }
+
+  function normalizeWorkoutDayScheduleItem(raw, fallbackTs) {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = normalizeId(raw.id, 'wsch');
+    const createdAt = Number(raw.createdAt) || extractNumericTimestamp(raw.id, fallbackTs);
+    const updatedAt = Number(raw.updatedAt) || Number(raw.deletedAt) || fallbackTs || createdAt;
+    const deleted = Boolean(raw.deleted);
+    const rawSets = Array.isArray(raw.sets) ? raw.sets : [];
+    const sets = rawSets.length > 0
+      ? rawSets.map((s, idx) => ({
+        setNumber: Number(s?.setNumber) || (idx + 1),
+        weightKg: Number(s?.weightKg) || 0,
+        reps: parseInt(s?.reps, 10) || 0,
+        done: Boolean(s?.done)
+      }))
+      : [
+        { setNumber: 1, weightKg: 0, reps: 8, done: false },
+        { setNumber: 2, weightKg: 0, reps: 8, done: false },
+        { setNumber: 3, weightKg: 0, reps: 8, done: false }
+      ];
+
+    const item = {
+      id,
+      dayOfWeek: raw.dayOfWeek !== undefined ? Number(raw.dayOfWeek) : 1,
+      catalogExerciseId: String(raw.catalogExerciseId || ''),
+      muscleGroup: String(raw.muscleGroup || 'Ngực'),
+      exerciseName: String(raw.exerciseName || raw.name || ''),
+      sets,
+      order: Number(raw.order) || 0,
+      createdAt,
+      updatedAt,
+      deleted
+    };
+    if (deleted) {
+      item.deletedAt = Number(raw.deletedAt) || updatedAt;
+    }
+    return item;
+  }
+
   function normalizeWorkoutTemplateItem(raw, fallbackTs) {
     if (!raw || typeof raw !== 'object') return null;
     const id = normalizeId(raw.id, 'wex');
@@ -346,10 +407,12 @@
     const hasHabits = isPlainObject(data.habits) && Object.keys(data.habits).length > 0;
     const hasWoDays = isPlainObject(data.workoutV2?.days) && Object.values(data.workoutV2.days).some(arr => Array.isArray(arr) && arr.length > 0);
     const hasWoTemplates = isPlainObject(data.workoutTemplates) && Object.keys(data.workoutTemplates).length > 0;
+    const hasWoCatalog = isPlainObject(data.workoutCatalog) && Object.keys(data.workoutCatalog).length > 0;
+    const hasWoSched = isPlainObject(data.workoutDaySchedules) && Object.keys(data.workoutDaySchedules).length > 0;
     const hasWoHist = (isPlainObject(data.workoutV2?.history) && Object.keys(data.workoutV2.history).length > 0)
       || (Array.isArray(data.workoutV2?.history) && data.workoutV2.history.length > 0)
       || (isPlainObject(data.workoutSessions) && Object.keys(data.workoutSessions).length > 0);
-    return !(hasDays || hasMs || hasHabits || hasWoDays || hasWoTemplates || hasWoHist);
+    return !(hasDays || hasMs || hasHabits || hasWoDays || hasWoTemplates || hasWoCatalog || hasWoSched || hasWoHist);
   }
 
   function hasLegacyArraySchema(raw) {
@@ -568,6 +631,74 @@
       }
     });
 
+    // Đọc workoutCatalog & workoutDaySchedules (tự động migrate từ workoutTemplates / workoutSessions cũ nếu chưa có)
+    const rawCat = raw.workoutCatalog;
+    const catList = Array.isArray(rawCat) ? rawCat : (isPlainObject(rawCat) ? Object.values(rawCat) : []);
+    catList.forEach(c => {
+      const norm = normalizeWorkoutCatalogItem(c, fallbackTs);
+      if (norm && norm.name) {
+        const existing = base.workoutCatalog[norm.id];
+        if (!existing || norm.updatedAt > existing.updatedAt || (norm.updatedAt === existing.updatedAt && norm.deleted)) {
+          base.workoutCatalog[norm.id] = norm;
+        }
+      }
+    });
+
+    const rawSched = raw.workoutDaySchedules;
+    const schedList = Array.isArray(rawSched) ? rawSched : (isPlainObject(rawSched) ? Object.values(rawSched) : []);
+    schedList.forEach(sc => {
+      const norm = normalizeWorkoutDayScheduleItem(sc, fallbackTs);
+      if (norm && norm.exerciseName) {
+        const existing = base.workoutDaySchedules[norm.id];
+        if (!existing || norm.updatedAt > existing.updatedAt || (norm.updatedAt === existing.updatedAt && norm.deleted)) {
+          base.workoutDaySchedules[norm.id] = norm;
+        }
+      }
+    });
+
+    // Auto-migration từ workoutTemplates cũ nếu workoutCatalog / workoutDaySchedules đang trống
+    if (Object.keys(base.workoutCatalog).length === 0) {
+      const byKey = {};
+      const ensureCat = (muscle, name, ts) => {
+        const cleanName = String(name || '').trim();
+        if (!cleanName) return null;
+        const cleanMuscle = String(muscle || 'Ngực').trim() || 'Ngực';
+        const key = `${cleanMuscle.toUpperCase()}|${cleanName.toLowerCase()}`;
+        if (!byKey[key]) {
+          const id = `wcat_mig_${Object.keys(byKey).length + 1}_${ts || 1}`;
+          byKey[key] = normalizeWorkoutCatalogItem({
+            id,
+            muscleGroup: cleanMuscle,
+            name: cleanName,
+            defaultSets: 3,
+            createdAt: ts,
+            updatedAt: ts
+          }, fallbackTs);
+          base.workoutCatalog[id] = byKey[key];
+        }
+        return byKey[key];
+      };
+
+      Object.values(base.workoutTemplates).forEach(tpl => {
+        if (!tpl || tpl.deleted) return;
+        const cat = ensureCat(tpl.muscleGroup, tpl.exerciseName, tpl.createdAt || fallbackTs);
+        if (cat && Object.keys(base.workoutDaySchedules).length === 0) {
+          const schId = `wsch_mig_${tpl.id}`;
+          base.workoutDaySchedules[schId] = normalizeWorkoutDayScheduleItem({
+            id: schId,
+            dayOfWeek: tpl.dayOfWeek,
+            catalogExerciseId: cat.id,
+            muscleGroup: cat.muscleGroup,
+            exerciseName: cat.name,
+            sets: tpl.sets,
+            order: tpl.order,
+            createdAt: tpl.createdAt,
+            updatedAt: tpl.updatedAt
+          }, fallbackTs);
+        }
+      });
+    }
+
     if (isPlainObject(raw.meta)) {
       base.meta = {
         lastRolloverDate: String(raw.meta.lastRolloverDate || ''),
@@ -749,6 +880,22 @@
       queue
     });
 
+    merged.workoutCatalog = mergeRecordMap(loc.workoutCatalog, rem.workoutCatalog, {
+      queuedIds: getQueuedIdsForPrefix(queue, 'workoutCatalog/'),
+      remoteHasData,
+      remoteLastUpdated,
+      pathPrefix: 'workoutCatalog/',
+      queue
+    });
+
+    merged.workoutDaySchedules = mergeRecordMap(loc.workoutDaySchedules, rem.workoutDaySchedules, {
+      queuedIds: getQueuedIdsForPrefix(queue, 'workoutDaySchedules/'),
+      remoteHasData,
+      remoteLastUpdated,
+      pathPrefix: 'workoutDaySchedules/',
+      queue
+    });
+
     merged.workoutTemplates = mergeRecordMap(loc.workoutTemplates, rem.workoutTemplates, {
       queuedIds: getQueuedIdsForPrefix(queue, 'workoutTemplates/'),
       remoteHasData,
@@ -845,6 +992,22 @@
           deletePaths[`milestones/${id}/steps/${stId}`] = null;
         }
       });
+    });
+
+    Object.keys(data.workoutCatalog || {}).forEach(id => {
+      const c = data.workoutCatalog[id];
+      if (c && c.deleted && (Number(c.deletedAt) || Number(c.updatedAt) || 0) < cutoff) {
+        delete data.workoutCatalog[id];
+        deletePaths[`workoutCatalog/${id}`] = null;
+      }
+    });
+
+    Object.keys(data.workoutDaySchedules || {}).forEach(id => {
+      const sc = data.workoutDaySchedules[id];
+      if (sc && sc.deleted && (Number(sc.deletedAt) || Number(sc.updatedAt) || 0) < cutoff) {
+        delete data.workoutDaySchedules[id];
+        deletePaths[`workoutDaySchedules/${id}`] = null;
+      }
     });
 
     Object.keys(data.workoutTemplates || {}).forEach(id => {
@@ -1170,7 +1333,7 @@
         // Nếu cấp nhánh gốc chỉ chứa sub-node userKey (hoặc nhánh cũ), tự động đọc từ đó để migrate không mất dữ liệu
         let loadedFromFallback = false;
         const hasCoreDataAtRoot = remoteRaw && typeof remoteRaw === 'object' && (
-          remoteRaw.days || remoteRaw.milestones || remoteRaw.workoutV2 || remoteRaw.workoutTemplates || remoteRaw.workoutSessions || remoteRaw.habits || remoteRaw.tasks || remoteRaw.goals
+          remoteRaw.days || remoteRaw.milestones || remoteRaw.workoutV2 || remoteRaw.workoutCatalog || remoteRaw.workoutDaySchedules || remoteRaw.workoutTemplates || remoteRaw.workoutSessions || remoteRaw.habits || remoteRaw.tasks || remoteRaw.goals
         );
         if (!hasCoreDataAtRoot) {
           const localUserKey = (this.getAppData?.()?.settings?.userKey || 'ngthien52').trim();
@@ -1244,6 +1407,8 @@
             milestones: merged.milestones,
             habits: merged.habits,
             habitLogs: merged.habitLogs,
+            workoutCatalog: merged.workoutCatalog,
+            workoutDaySchedules: merged.workoutDaySchedules,
             workoutTemplates: merged.workoutTemplates,
             workoutSessions: merged.workoutSessions,
             workoutV2: merged.workoutV2,
