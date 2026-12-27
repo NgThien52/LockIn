@@ -1922,56 +1922,13 @@ function cleanupLegacyPWA() {
   }
 }
 
-function setupNativeAndroidAndOta() {
-  const OTA_VERSION_URL = 'https://github.com/NgThien52/LockIn/releases/latest/download/version.json';
-  const OTA_BUNDLE_URL = 'https://github.com/NgThien52/LockIn/releases/latest/download/web-bundle.zip';
-  const OTA_LOCAL_VERSION_KEY = 'lockin_ota_version';
-  let otaChecking = false;
-
-  async function checkOtaUpdate() {
-    if (otaChecking) return;
-    const updater = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.CapacitorUpdater;
-    if (!updater) return;
-    otaChecking = true;
-    try {
-      const res = await fetch(`${OTA_VERSION_URL}?t=${Date.now()}`, { cache: 'no-store' });
-      if (!res.ok) return;
-      const remote = await res.json();
-      const remoteVer = remote && remote.version ? String(remote.version) : '';
-      if (!remoteVer) return;
-
-      const localVer = localStorage.getItem(OTA_LOCAL_VERSION_KEY) || '';
-      if (remoteVer === localVer) return;
-
-      const bundleUrl = (remote.url && String(remote.url)) || OTA_BUNDLE_URL;
-      const bundle = await updater.download({ url: bundleUrl, version: remoteVer });
-      if (bundle && bundle.id) {
-        localStorage.setItem(OTA_LOCAL_VERSION_KEY, remoteVer);
-        try {
-          await updater.set({ id: bundle.id });
-        } catch (setErr) {
-          localStorage.setItem(OTA_LOCAL_VERSION_KEY, localVer);
-        }
-      }
-    } catch (e) {
-      // Bỏ qua lỗi mạng khi kiểm tra OTA ngầm
-    } finally {
-      otaChecking = false;
-    }
-  }
-
+function setupNativeAndroidBackButton() {
   if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) {
-    const capUpdater = window.Capacitor.Plugins && window.Capacitor.Plugins.CapacitorUpdater;
-    if (capUpdater && capUpdater.notifyAppReady) {
-      capUpdater.notifyAppReady().catch(() => {});
-    }
-
     const capApp = window.Capacitor.Plugins && window.Capacitor.Plugins.App;
     if (capApp && capApp.addListener) {
       capApp.addListener('appStateChange', ({ isActive }) => {
-        if (isActive) {
-          checkOtaUpdate();
-          if (LockInSync.hasFirebaseConfig()) LockInSync.pullAndMerge({ silent: true });
+        if (isActive && LockInSync.hasFirebaseConfig()) {
+          LockInSync.pullAndMerge({ silent: true });
         }
       });
 
@@ -1999,8 +1956,6 @@ function setupNativeAndroidAndOta() {
         capApp.exitApp();
       });
     }
-
-    checkOtaUpdate();
   }
 }
 
@@ -2032,7 +1987,10 @@ function setupNativeAndroidAndOta() {
   renderAll();
 
   cleanupLegacyPWA();
-  setupNativeAndroidAndOta();
+  setupNativeAndroidBackButton();
+  if (window.LockInOTA && typeof window.LockInOTA.init === 'function') {
+    window.LockInOTA.init();
+  }
 
   // Bước 2: Tải & hợp nhất dữ liệu từ Firebase trước, SAU ĐÓ mới chạy rollover an toàn
   if (LockInSync.hasFirebaseConfig()) {

@@ -9,6 +9,7 @@ const assets = [
   'style.css',
   'app.js',
   'sync.js',
+  'ota-updater.js',
   'quotes.js',
   'logo.png'
 ];

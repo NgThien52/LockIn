@@ -780,3 +780,45 @@ header {
   color: var(--fire-bright);
   margin-top: 2px;
 }
+
+/* OTA Version Card & Toast */
+.ota-version-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ota-toast {
+  position: fixed;
+  top: calc(64px + env(safe-area-inset-top, 0px));
+  right: 12px;
+  left: 12px;
+  max-width: 420px;
+  margin-left: auto;
+  background: var(--surface-2);
+  border: 1px solid var(--fire);
+  color: var(--text);
+  padding: 10px 14px;
+  border-radius: 14px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  z-index: 120;
+  opacity: 0;
+  transform: translateY(-10px);
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+.ota-toast.show {
+  opacity: 1;
+  transform: translateY(0);
+}
+.ota-toast.ok {
+  border-color: var(--green);
+  color: #6ee7b7;
+}
+.ota-toast.err {
+  border-color: var(--red);
+  color: #fca5a5;
+}

@@ -75,16 +75,18 @@ jobs:
       - name: Build web assets
         run: npm run build
 
-      - name: Package OTA bundle (web-bundle.zip & version.json)
+      - name: Package OTA bundle (ota-bundle.zip, web-bundle.zip & version.json)
         run: |
-          (cd www && zip -r ../web-bundle.zip .)
-          BUILD_VERSION="1.0.${{ github.run_number }}"
+          (cd www && zip -r ../ota-bundle.zip .)
+          cp ota-bundle.zip web-bundle.zip
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          echo "PKG_VERSION=${PKG_VERSION}" >> $GITHUB_ENV
           cat <<EOF > version.json
           {
-            "version": "${BUILD_VERSION}",
+            "version": "${PKG_VERSION}",
             "buildNumber": ${{ github.run_number }},
             "commit": "${{ github.sha }}",
-            "url": "https://github.com/${{ github.repository }}/releases/latest/download/web-bundle.zip"
+            "url": "https://github.com/${{ github.repository }}/releases/latest/download/ota-bundle.zip"
           }
           EOF
 
@@ -118,10 +120,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: Lock In (Latest)
-          body: Automated Web OTA & Android APK build for Lock In (`com.ntt.lockin`).
+          name: Lock In (v${{ env.PKG_VERSION }})
+          body: "Automated Web OTA & Android APK build for Lock In (com.ntt.lockin) — version:${{ env.PKG_VERSION }}"
           files: |
             LockIn.apk
+            ota-bundle.zip
             web-bundle.zip
             version.json
           make_latest: true
